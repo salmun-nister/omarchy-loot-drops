@@ -27,7 +27,7 @@ const Model = new Function(`"use strict";\n${source}\nreturn {
   storeErrorLabel, freshnessLabel, ageLabel, firstId, matchAttr,
   storeList, heroTitle, heroDetail, contributing, tooltipDetail, endsInLabel,
   shortTimeLeft, startsInLabel, shortStartsIn,
-  BAR_ICON, STORE_LABELS, STORE_SHORT,
+  BAR_ICON, STORE_SHORT,
   acknowledgeGame, acknowledgeAll, forgetGame, unseenIds, hasUnseen, acknowledgedOf, remindedOf,
   endingSoonReminders, STORE_GLYPHS,
   splitSeenGames, hiddenSeenLabel,

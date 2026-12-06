@@ -137,28 +137,28 @@
         "type": "boolean",
         "label": "Steam notifications",
         "defaultValue": true,
-        "description": "Notify when a newly free game appears on Steam. Turn this off to keep watching a store without notifications; the panel shows a crossed-out bell."
+        "description": "Notify when a newly free game appears on Steam. Turn this off to keep watching a store without notifications; its unseen games still appear in the panel and light the bar dot."
       },
       {
         "key": "epicNotify",
         "type": "boolean",
         "label": "Epic notifications",
         "defaultValue": true,
-        "description": "Notify when a newly free game appears on Epic. Turn this off to keep watching a store without notifications; the panel shows a crossed-out bell."
+        "description": "Notify when a newly free game appears on Epic. Turn this off to keep watching a store without notifications; its unseen games still appear in the panel and light the bar dot."
       },
       {
         "key": "gogNotify",
         "type": "boolean",
         "label": "GOG notifications",
         "defaultValue": true,
-        "description": "Notify when a newly free game appears on GOG. Turn this off to keep watching a store without notifications; the panel shows a crossed-out bell."
+        "description": "Notify when a newly free game appears on GOG. Turn this off to keep watching a store without notifications; its unseen games still appear in the panel and light the bar dot."
       },
       {
         "key": "amazonNotify",
         "type": "boolean",
         "label": "Amazon Luna notifications",
         "defaultValue": true,
-        "description": "Notify when a newly free game appears on Amazon Luna. Turn this off to keep watching the store without notifications; the panel shows a crossed-out bell."
+        "description": "Notify when a newly free game appears on Amazon Luna. Turn this off to keep watching the store without notifications; its unseen games still appear in the panel and light the bar dot."
       },
       {
         "key": "country",

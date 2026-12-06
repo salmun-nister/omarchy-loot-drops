@@ -100,7 +100,6 @@ function fit(value, room) {
     return value;
 }
 
-// Replace the selection, or insert at the caret, within maxLength.
 function insert(s, value, maxLength) {
     var r = selection(s);
     var limit = maxLength === undefined ? Infinity : maxLength;
@@ -142,7 +141,6 @@ function selectAll(s) {
     return {text: s.text, cursor: s.text.length, anchor: 0};
 }
 
-// Move the caret. Without extend, a selection collapses toward the move.
 function moveTo(s, pos, extend) {
     pos = clamp(pos, 0, s.text.length);
     return {text: s.text, cursor: pos, anchor: extend ? s.anchor : pos};

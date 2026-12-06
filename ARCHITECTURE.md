@@ -18,6 +18,8 @@ while notifications must continue, and document the shutdown path when you do.
 | `BarWidget.qml` | Entry point. Transport, persistence, panel rendering, lifecycle. |
 | `CommandRunner.qml` | Synchronized `Process` + `StdioCollector` wrapper emitting `finished(exitCode, output)` only after both process exit and stdout flush. |
 | `SettingsPage.qml` | Extracted in-panel Settings `ListView` with store/general controls and pinned Exit Settings footer. |
+| `StoreMark.qml` | Shared store logo glyph / colorized Epic SVG mark used by list and Settings headings. |
+| `ScrollEdgeFades.qml` | Shared top and bottom scroll edge fade + chevron overlay for scrolling lists. |
 | `EntryField.qml` | Single-line Settings input drawn from key events, so no Qt text input reads the clipboard. |
 | `EntryEdit.js` | Pure text-editing and clipboard-cleanup functions for `EntryField.qml`. No I/O. |
 | `Model.js` | Pure functions: parse, allowlist, diff, notify, copy. No I/O. |
