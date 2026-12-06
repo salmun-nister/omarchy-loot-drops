@@ -153,6 +153,10 @@ Panel {
   // checkEpicAssembly() once every expected part has answered.
   property var epicParts: null
   property bool epicRefetchPending: false
+  // GOG two-step fetch buffer: step 1 reads the storefront sections index
+  // (sections.gog.com/v1/pages/2f) and step 2 fetches each GIVEAWAY_SECTION
+  // detail sequentially so an empty storefront costs only one request.
+  property var gogState: null
   property double lastSuccessAt: 0
   property double nowMs: Date.now()
   property bool cursorActive: false
@@ -762,10 +766,130 @@ Panel {
       beginEpicAssembly()
       return
     }
+    if (store === "gog") {
+      beginGogFetch()
+      return
+    }
     var proc = fetchProcs[store]
     proc.start([root.python, root.cappedRun, String(Model.MAX_BYTES)]
       .concat(fetchArgs(store)))
     updateBusy()
+  }
+
+  function beginGogFetch() {
+    gogState = { queue: [], games: [], httpFailed: 0, parseFailed: 0 }
+    gogProc.start([root.python, root.cappedRun, String(Model.MAX_BYTES)]
+      .concat(fetchArgsGog(sourceUrl("gog"))))
+    updateBusy()
+  }
+
+  function handleGogPageFinished(exitCode, output) {
+    if (!gogState) return
+    if (storesOn.gog !== true) {
+      gogState = null
+      setBucket("gog", { busy: false, retryAt: 0 })
+      updateBusy()
+      return
+    }
+    var action = Model.httpResultAction("gog", exitCode, output)
+    if (!action.ok) {
+      gogState = null
+      fail("gog", action.error, action.retryable)
+      return
+    }
+    var parsed
+    try {
+      parsed = Model.parseGogPage(action.body)
+    } catch (e) {
+      gogState = null
+      fail("gog", "Store returned an unexpected response", true)
+      return
+    }
+    if (!parsed.ok) {
+      gogState = null
+      fail("gog", "Store returned an unexpected response", true)
+      return
+    }
+    if (parsed.sectionIds.length === 0) {
+      gogState = null
+      succeed("gog", [])
+      return
+    }
+    gogState.queue = parsed.sectionIds.slice()
+    fetchNextGogSection()
+  }
+
+  function fetchNextGogSection() {
+    if (!gogState) return
+    if (storesOn.gog !== true) {
+      gogState = null
+      setBucket("gog", { busy: false, retryAt: 0 })
+      updateBusy()
+      return
+    }
+    while (gogState.queue.length > 0) {
+      var sid = gogState.queue.shift()
+      var url = Model.gogSectionUrl(sid)
+      if (!url) {
+        gogState.parseFailed++
+        continue
+      }
+      gogSectionProc.start([root.python, root.cappedRun, String(Model.MAX_BYTES)]
+        .concat(fetchArgsGog(url)))
+      return
+    }
+    finishGogAssembly()
+  }
+
+  function handleGogSectionFinished(exitCode, output) {
+    if (!gogState) return
+    if (storesOn.gog !== true) {
+      gogState = null
+      setBucket("gog", { busy: false, retryAt: 0 })
+      updateBusy()
+      return
+    }
+    var action = Model.httpResultAction("gog", exitCode, output)
+    if (!action.ok) {
+      gogState.httpFailed++
+    } else {
+      var parsed
+      try {
+        parsed = Model.parseGog(action.body, Date.now())
+      } catch (e) {
+        parsed = null
+      }
+      if (!parsed || !parsed.ok) {
+        gogState.parseFailed++
+      } else if (parsed.games && parsed.games.length > 0) {
+        for (var i = 0; i < parsed.games.length; i++) gogState.games.push(parsed.games[i])
+      }
+    }
+    if (gogState.queue.length > 0) {
+      // Defer chaining to the next event loop turn so gogSectionProc is never
+      // restarted synchronously inside its own onFinished signal.
+      Qt.callLater(fetchNextGogSection)
+    } else {
+      finishGogAssembly()
+    }
+  }
+
+  function finishGogAssembly() {
+    var state = gogState
+    gogState = null
+    var result = Model.gogAssemblyResult(state)
+    if (!result) {
+      fail("gog", "Store returned an unexpected response", true)
+      return
+    }
+    if (result.mode === "partial") {
+      succeed("gog", result.games, false)
+      scheduleRetry("gog", result.errorLabel || "Could not reach GOG", true)
+    } else if (result.mode === "fail") {
+      fail("gog", result.errorLabel || "Could not reach GOG", true)
+    } else {
+      succeed("gog", result.games, true)
+    }
   }
 
   // Start the PC catalog fetch plus whichever mobile platform feeds are
@@ -845,8 +969,8 @@ Panel {
     var deadlineSeconds = Math.ceil(fetchDeadlineMs / 1000)
     var args = [
       // Drop -f so HTTP 4xx/5xx deliver their status code via --write-out and
-      // are classified cleanly by Model.httpResultAction without masking GOG's
-      // healthy 404 or turning 5xx into a parse error.
+      // are classified cleanly by Model.httpResultAction rather than turning
+      // 4xx/5xx into a parse error.
       "curl", "-sS", "--max-time", String(deadlineSeconds),
       // --max-filesize is only honoured against a declared Content-Length, so
       // capped-run is what actually bounds a response that streams.
@@ -888,7 +1012,19 @@ Panel {
     }
     if (store === "epic") return "https://store.epicgames.com/graphql"
     if (store === "amazon") return Model.SEARCH_URLS.amazon
-    return "https://www.gog.com/giveaway/api/get"
+    return Model.gogPageUrl()
+  }
+
+  function fetchArgsGog(url) {
+    var deadlineSeconds = Math.ceil(fetchDeadlineMs / 1000)
+    return [
+      "curl", "-sS", "--max-time", String(deadlineSeconds),
+      "--max-filesize", String(Model.MAX_BYTES),
+      "-A", Model.USER_AGENT,
+      "-H", "Accept: application/json",
+      "--write-out", "\n%{http_code}",
+      url
+    ]
   }
 
   function fetchArgsMobile(platform) {
@@ -903,7 +1039,7 @@ Panel {
     ]
   }
 
-  // Unified completion handler for Steam, Epic PC, GOG, and Amazon fetches.
+  // Unified completion handler for Steam, Epic PC, and Amazon fetches.
   // Called only after CommandRunner confirms both process exit and full stdout.
   function handleFetchFinished(store, exitCode, output) {
     var action = Model.httpResultAction(store, exitCode, output)
@@ -1340,7 +1476,12 @@ Panel {
 
   CommandRunner {
     id: gogProc
-    onFinished: function(exitCode, output) { root.handleFetchFinished("gog", exitCode, output) }
+    onFinished: function(exitCode, output) { root.handleGogPageFinished(exitCode, output) }
+  }
+
+  CommandRunner {
+    id: gogSectionProc
+    onFinished: function(exitCode, output) { root.handleGogSectionFinished(exitCode, output) }
   }
 
   CommandRunner {

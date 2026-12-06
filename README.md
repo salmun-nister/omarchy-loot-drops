@@ -260,8 +260,10 @@ The states are kept apart rather than collapsed into one "no games" message:
 
 ## What it talks to
 
-Steam, Epic and GOG are one public request each per refresh, plus up to two
+Steam and Epic are one public request each per refresh, plus up to two
 more for Epic's Android and iOS weekly free games when those toggles are on.
+GOG checks its storefront sections index with one GET, and only fetches a
+section's detail when a `GIVEAWAY_SECTION` is live.
 Amazon Luna has no
 endpoint a script may read, so its signed-out claims page is rendered in
 headless Chromium — a base Omarchy package — and the rendered page is what gets
@@ -273,7 +275,7 @@ opt-in: claiming its games needs an Amazon Prime membership.
 | Steam | `store.steampowered.com` |
 | Epic | `store.epicgames.com` |
 | Epic Mobile (Android/iOS) | `egs-platform-service.store.epicgames.com` |
-| GOG | `www.gog.com` |
+| GOG | `sections.gog.com` (links open `www.gog.com`) |
 | Amazon Luna | `luna.amazon.com` |
 
 Every game link is checked against the store's own host before your browser is

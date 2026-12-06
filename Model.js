@@ -92,6 +92,23 @@ function epicMobileUrl(platform, country) {
     + "&start=0&store=EGS"
 }
 
+// GOG's public giveaway banner lives in the storefront sections feed rather
+// than on www.gog.com. Clickable links still point at www.gog.com and pass the
+// same allowlist; this host is only the fetch transport.
+var GOG_SECTIONS_HOST = "sections.gog.com"
+var GOG_MAX_SECTIONS = 3
+var GOG_SECTION_ID_RE = /^[A-Za-z0-9-]{1,64}$/
+
+function gogPageUrl() {
+  return "https://" + GOG_SECTIONS_HOST + "/v1/pages/2f?locale=en-US"
+}
+
+function gogSectionUrl(sectionId) {
+  var id = String(sectionId == null ? "" : sectionId).trim()
+  if (!GOG_SECTION_ID_RE.test(id)) return ""
+  return "https://" + GOG_SECTIONS_HOST + "/v1/pages/2f/sections/" + id + "?locale=en-US"
+}
+
 // Short forms, used only by the panel's subtitle. That line is uppercased and
 // letter-spaced, so "Epic Games" makes it long enough to wrap; the headers and
 // the notification headline keep the full names.
@@ -115,7 +132,7 @@ var HOSTS = {
 var SEARCH_URLS = {
   "steam": "https://store.steampowered.com/search/?maxprice=free&specials=1",
   "epic": "https://store.epicgames.com/free-games",
-  "gog": "https://www.gog.com/giveaways",
+  "gog": "https://www.gog.com/#giveaway",
   "amazon": "https://luna.amazon.com/claims/home"
 }
 
@@ -286,9 +303,8 @@ function steamClientUrl(game) {
 
 // Classify a completed fetch command's exit status and stdout before parsing.
 // Separating process exit codes from HTTP status codes prevents network
-// failures, HTTP 5xx, or missing Chromium (exit 127) from being misreported as
-// "Store returned an unexpected response", and lets GOG's healthy 404 pass
-// without touching curl's exit code.
+// failures, HTTP 4xx/5xx, or missing Chromium (exit 127) from being misreported
+// as "Store returned an unexpected response".
 function httpResultAction(store, exitCode, raw) {
   var label = STORE_LABELS[store] || store
   if (store === "amazon" && exitCode === 127) {
@@ -319,9 +335,6 @@ function httpResultAction(store, exitCode, raw) {
   }
   var code = text.slice(split + 1).trim()
   var body = text.slice(0, split)
-  if (code === "404" && store === "gog") {
-    return { ok: true, empty: true, body: "", error: "", retryable: false }
-  }
   if (!/^2\d\d$/.test(code)) {
     return {
       ok: false,
@@ -918,9 +931,47 @@ function epicAssemblyResult(parts) {
   return { games: games, upcoming: upcoming, mode: "ok", errorLabel: "" }
 }
 
-// GOG answers 404 with no giveaway running. That is a healthy empty store, so
-// it is reported as ok with no games rather than as an error.
-function parseGog(text) {
+// GOG's storefront homepage lists active giveaways as GIVEAWAY_SECTION entries
+// in sections.gog.com/v1/pages/2f. With no giveaway running, the page still
+// answers 200 with a sections array containing no GIVEAWAY_SECTION. We do not
+// filter on isPersonalized or visibilityControl so a section that still yields
+// a real signed-out product is never missed; patrons-only perks are skipped.
+function parseGogPage(text) {
+  var payload
+  try {
+    payload = JSON.parse(text)
+  } catch (e) {
+    return { ok: false, sectionIds: [], error: "invalid-response" }
+  }
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)
+      || !Array.isArray(payload.sections)) {
+    return { ok: false, sectionIds: [], error: "invalid-response" }
+  }
+
+  var sectionIds = []
+  var seen = {}
+  for (var i = 0; i < payload.sections.length && sectionIds.length < GOG_MAX_SECTIONS; i++) {
+    var section = payload.sections[i]
+    if (!section || typeof section !== "object") continue
+    if (section.sectionType !== "GIVEAWAY_SECTION") continue
+    if (section.isForPatronsOnly === true) continue
+    var id = String(section.sectionId == null ? "" : section.sectionId).trim()
+    if (!GOG_SECTION_ID_RE.test(id)) {
+      return { ok: false, sectionIds: [], error: "invalid-response" }
+    }
+    if (seen[id]) continue
+    seen[id] = true
+    sectionIds.push(id)
+  }
+  return { ok: true, sectionIds: sectionIds }
+}
+
+// Parse one GOG GIVEAWAY_SECTION detail response:
+// { properties: { endDate, startDate?, product: { id, title, slug, ... } } }.
+// Drops expired or not-yet-started windows at parse time. A section whose
+// signed-out response omits `product` returns ok with no games rather than
+// failing the store.
+function parseGog(text, nowMs) {
   var payload
   try {
     payload = JSON.parse(text)
@@ -930,33 +981,85 @@ function parseGog(text) {
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
     return { ok: false, games: [], error: "invalid-response" }
   }
+  var props = payload.properties
+  if (!props || typeof props !== "object" || Array.isArray(props)) {
+    return { ok: false, games: [], error: "invalid-response" }
+  }
+  if (props.product == null) {
+    return { ok: true, games: [] }
+  }
+  if (typeof props.product !== "object" || Array.isArray(props.product)) {
+    return { ok: false, games: [], error: "invalid-response" }
+  }
 
-  var raw = scrubId(payload.id) || scrubId(payload.gameId)
-  // A payload whose id will not survive scrubId is not a giveaway we can
-  // identify or link to, so it is malformed rather than merely empty.
+  var raw = scrubId(props.product.id)
+  // A product whose id will not survive scrubId is not a giveaway we can
+  // identify or track, so it is malformed rather than merely empty.
   if (!raw) return { ok: false, games: [], error: "invalid-response" }
-  var game = gogGame(payload, raw)
+  var now = nowMs == null ? Date.now() : Number(nowMs)
+  var game = gogGame(props, raw, now)
   return { ok: true, games: game ? [game] : [] }
 }
 
-function gogGame(payload, id) {
-  var title = scrubTitle(payload.title)
+function gogGame(props, id, now) {
+  var title = scrubTitle(props.product.title)
   if (!title) return null
 
-  // scrubId already refuses whitespace, punctuation and path traversal, so the
-  // slug that reaches the URL builder cannot carry them either. A game with no
-  // usable slug still lists, with an empty url so the panel falls back to the
-  // store search; this assignment used to be undeclared, so that path threw a
-  // ReferenceError instead of returning the row.
-  var slug = scrubId(payload.slug)
-  var url = slug ? safeUrl("gog", "https://" + HOSTS.gog + "/game/" + slug) : ""
+  var startMs = parseTime(props.startDate)
+  var endMs = parseTime(props.endDate)
+  if (endMs > 0 && endMs <= now) return null
+  if (startMs > 0 && startMs > now) return null
+  if (startMs > 0 && endMs > 0 && endMs <= startMs) return null
+
+  // GOG banner giveaways are claimed from the homepage banner (#giveaway),
+  // while the game's /game/<slug> page can still show a paid discount price.
+  // Leaving url empty routes every open/copy/IPC caller to SEARCH_URLS.gog
+  // (https://www.gog.com/#giveaway) without weakening safeUrl's fragment strip.
   return {
     store: "gog",
     id: id,
     title: title,
-    url: url,
-    endsAt: parseTime(payload.endDate) ? String(payload.endDate) : ""
+    url: "",
+    endsAt: endMs > 0 ? String(props.endDate) : ""
   }
+}
+
+function mergeGogGames(lists) {
+  var games = []
+  var seen = {}
+  var source = Array.isArray(lists) ? lists : [lists]
+  for (var i = 0; i < source.length; i++) {
+    var list = Array.isArray(source[i]) ? source[i] : []
+    for (var j = 0; j < list.length && games.length < MAX_GAMES; j++) {
+      var game = list[j]
+      var id = game && game.store === "gog" ? scrubId(game.id) : ""
+      if (!id || seen[id]) continue
+      seen[id] = true
+      games.push(game)
+    }
+  }
+  return games
+}
+
+// Decide the GOG bucket outcome once every queued GIVEAWAY_SECTION detail
+// fetch has finished. Mirrors epicAssemblyResult so partial failures keep
+// what answered without moving the baseline.
+function gogAssemblyResult(state) {
+  if (!state || typeof state !== "object") return null
+  var games = mergeGogGames([state.games || []])
+  var httpFailed = Number(state.httpFailed) || 0
+  var parseFailed = Number(state.parseFailed) || 0
+  var failed = httpFailed + parseFailed
+  var errorLabel = httpFailed > 0
+    ? "Could not reach GOG"
+    : "Store returned an unexpected response"
+  if (failed > 0 && games.length > 0) {
+    return { games: games, mode: "partial", errorLabel: errorLabel }
+  }
+  if (failed > 0 && games.length === 0) {
+    return { games: [], mode: "fail", errorLabel: errorLabel }
+  }
+  return { games: games, mode: "ok", errorLabel: "" }
 }
 
 // Amazon Luna has no endpoint a script may read: the claims grid exists only

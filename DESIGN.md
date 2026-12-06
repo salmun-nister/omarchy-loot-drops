@@ -43,7 +43,7 @@ credentials, no accounts, no API keys, no login, no privileged operations.
 | --- | --- | --- | --- |
 | Steam | `store.steampowered.com/search/results/?maxprice=free&specials=1&infinite=1` | scrape `results_html`; `specials=1` already excludes free-to-play | 200, 2 games |
 | Epic | `store.epicgames.com/graphql`, `searchStore` with `onSale: true` and `priceRange: "[0,0]"` | `promotions.promotionalOffers[].promotionalOffers[]` with `discountPercentage: 0` **and** `endDate > now` | 200, 3 free, including a developer giveaway |
-| GOG | `www.gog.com/giveaway/api/get` | non-404 JSON body | **404** — no giveaway running |
+| GOG | `sections.gog.com/v1/pages/2f?locale=en-US`, then `/sections/<sectionId>` when a `GIVEAWAY_SECTION` is present | `properties.product` with `endDate > now` (and `startDate <= now` when present); clicks open `www.gog.com/#giveaway` | 200, 0 giveaway sections (checked 6 Dec 2026) |
 | Amazon Luna | `luna.amazon.com/claims/home`, rendered signed out in headless Chromium | cards inside `data-a-target="offer-list-FGWP_FULL"`, each wrapped in a `/claims/<slug>/dp/<id>` link | 200, 15 games, no login |
 
 ### Findings that change the implementation
@@ -58,8 +58,18 @@ credentials, no accounts, no API keys, no login, no privileged operations.
   returns those, and `onSale` keeps permanently free-to-play titles out.
 - **Epic retains expired promotions.** Without an `endDate > now` check the panel
   shows dead offers.
-- **GOG's 404 is a healthy empty store**, not a failure. It must never render as
-  an error, or the panel looks broken most of the time.
+- **GOG's storefront moved giveaways into `sections.gog.com`.** The old
+  `www.gog.com/giveaway/api/get` path is unused by GOG's storefront bundle and
+  returned 404 even after recent giveaways; `/giveaway/status` and
+  `/giveaway/claim` require a signed-in bearer token. Public giveaway discovery
+  is a two-step unauthenticated read on `sections.gog.com/v1/pages/2f`
+  (checking for `sectionType === "GIVEAWAY_SECTION"`, skipping
+  `isForPatronsOnly`, without filtering `isPersonalized` or `visibilityControl`)
+  followed by `/v1/pages/2f/sections/<sectionId>`. With no giveaway running, the
+  index returns `200` with no `GIVEAWAY_SECTION` (so HTTP 404 is now an error,
+  not an empty store). Because `/game/<slug>` can still display a paid discount
+  price during a homepage banner giveaway, GOG rows open `www.gog.com/#giveaway`
+  (which also replaces the dead 404 `www.gog.com/giveaways` fallback).
 - **Steam has no clean API.** `search/results/` returns JSON wrapping an HTML
   blob. The parse treats the embedded HTML as untrusted and sanitises before
   rendering; see [Security invariants](#security-invariants).
@@ -266,7 +276,7 @@ Kept distinct per store, never collapsed into generic fallback:
 | State | Meaning |
 | --- | --- |
 | `not-checked-yet` | no successful fetch yet |
-| `no-giveaway-running` | GOG answered 404; healthy and empty |
+| `no-giveaway-running` | GOG sections index answered 200 with no `GIVEAWAY_SECTION`; healthy and empty |
 | `none-free` | fetched successfully, nothing currently free |
 | `unreachable` | network failure or non-200 status |
 | `invalid-response` | body did not parse or had an unexpected shape |
@@ -431,11 +441,12 @@ ability never worked.
 - A manual demo (`./demo/run`) that renders the real panel against a committed
   fixture, so the ending-soon marker can be seen without waiting for a giveaway.
 
-**GOG's success-path parser is fixture-only until a real giveaway is captured.**
-GOG had nothing running on 9 October 2026, so the 200 shape is implemented from
-the documented JSON and is not live-verified. When GOG runs its next giveaway,
-one `curl` confirms the field names. This gap is stated rather than papered
-over.
+**GOG's active-giveaway path is still awaiting a live run on this desktop.**
+GOG had nothing running on 6 December 2026, so the empty sections index is
+live-verified and the active `GIVEAWAY_SECTION` detail parser is built against a
+real 31 October 2026 capture (*A New Beginning: Final Cut*), but an active
+giveaway has not yet been observed end-to-end inside this widget. This gap is
+stated rather than papered over.
 
 ## Deferred
 

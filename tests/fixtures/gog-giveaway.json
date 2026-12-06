@@ -1,6 +1,17 @@
 {
- "id": 1234567,
- "title": "Giveaway Game",
- "slug": "giveaway_game",
- "endDate": "2026-10-12T23:59:00.000Z"
+  "properties": {
+    "endDate": "2026-11-02T17:00:59+03:00",
+    "product": {
+      "id": "1207659150",
+      "title": "A New Beginning: Final Cut",
+      "slug": "a_new_beginning",
+      "productType": "game",
+      "price": {
+        "base": "$9.99",
+        "final": "$0.99",
+        "discount": "-90%"
+      }
+    }
+  },
+  "colors": []
 }
