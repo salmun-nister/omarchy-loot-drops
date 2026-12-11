@@ -550,7 +550,7 @@ function matchSteamTitle(text) {
 // same GraphQL request so announced next-week titles appear with zero extra
 // round trips or hosts.
 // priceRange must travel as a variable: its brackets are rejected inline.
-var EPIC_QUERY = "query freeGames($country: String, $locale: String, $priceRange: String){Catalog{searchStore(country:$country,locale:$locale,onSale:true,priceRange:$priceRange,count:40){elements{title id offerType productSlug urlSlug catalogNs{mappings(pageType:\"productHome\"){pageSlug pageType}} promotions{promotionalOffers{promotionalOffers{startDate endDate discountSetting{discountType discountPercentage}}} upcomingPromotionalOffers{promotionalOffers{startDate endDate discountSetting{discountType discountPercentage}}}}}} upcoming:searchStore(country:$country,locale:$locale,category:\"freegames\",count:20){elements{title id offerType productSlug urlSlug catalogNs{mappings(pageType:\"productHome\"){pageSlug pageType}} promotions{upcomingPromotionalOffers{promotionalOffers{startDate endDate discountSetting{discountType discountPercentage}}}}}}}}"
+var EPIC_QUERY = "query freeGames($country: String, $locale: String, $priceRange: String){Catalog{searchStore(country:$country,locale:$locale,onSale:true,priceRange:$priceRange,count:40){elements{title id offerType productSlug urlSlug catalogNs{mappings{pageSlug pageType}} promotions{promotionalOffers{promotionalOffers{startDate endDate discountSetting{discountType discountPercentage}}} upcomingPromotionalOffers{promotionalOffers{startDate endDate discountSetting{discountType discountPercentage}}}}}} upcoming:searchStore(country:$country,locale:$locale,category:\"freegames\",count:20){elements{title id offerType productSlug urlSlug catalogNs{mappings{pageSlug pageType}} promotions{upcomingPromotionalOffers{promotionalOffers{startDate endDate discountSetting{discountType discountPercentage}}}}}}}}"
 
 function epicQuery(country) {
   return JSON.stringify({
@@ -691,13 +691,53 @@ function epicUpcomingGame(element, now) {
   })
 }
 
+// Epic maps every offer to the same product home page, so a pageSlug taken
+// from the mapping list is not necessarily the offer's own page: an add-on's
+// productHome is the base game, and the DLC lives in one of the offer pages.
+// Those pages share the product slug, so score the candidates against the
+// offer's urlSlug and keep the best one. A DLC page can append the product
+// prefix and a short hash ("<product>-<urlSlug>-9f2be9"), while an edition's
+// urlSlug can carry a store variant suffix ("...-deluxe-edition-y3").
+function epicPageMatchScore(page, urlSlug) {
+  if (!page || !urlSlug) return 0
+  if (page === urlSlug) return 3
+  var suffix = "-" + urlSlug
+  if (page.endsWith(suffix)) return 2
+  var stem = page.match(/^(.*)-[0-9a-f]{6}$/)
+  if (stem && stem[1].endsWith(suffix)) return 2
+  if (urlSlug.startsWith(page + "-")) return 1
+  return 0
+}
+
 function epicSlug(element) {
-  var mappings = element.catalogNs && element.catalogNs.mappings
-  if (Array.isArray(mappings) && mappings.length > 0) {
-    var page = scrubId(mappings[0] && mappings[0].pageSlug)
-    if (page) return page
-  }
   var urlSlug = scrubId(element.urlSlug)
+  var mappings = element.catalogNs && element.catalogNs.mappings
+  var home = ""
+  var offer = ""
+  var offerScore = 0
+
+  if (Array.isArray(mappings)) {
+    for (var i = 0; i < mappings.length; i++) {
+      var mapping = mappings[i]
+      if (!mapping || typeof mapping !== "object") continue
+      var page = scrubId(mapping.pageSlug)
+      if (!page) continue
+      var type = scrubId(mapping.pageType)
+      if (type === "productHome") {
+        if (!home) home = page
+        continue
+      }
+      if (type !== "offer" && type !== "bundle") continue
+      var score = epicPageMatchScore(page, urlSlug)
+      if (score > offerScore || (score === offerScore && score > 0 && page.length > offer.length)) {
+        offer = page
+        offerScore = score
+      }
+    }
+  }
+
+  if (offerScore > 0) return offer
+  if (home) return home
   if (urlSlug) return urlSlug
   // Epic frequently appends "/home" to productSlug (e.g. "celeste/home").
   var rawProduct = String(element.productSlug == null ? "" : element.productSlug).trim()

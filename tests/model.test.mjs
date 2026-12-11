@@ -203,6 +203,118 @@ test('epic builds links from the catalog mapping, with urlSlug fallback', () => 
     'an empty catalogNs falls back to urlSlug');
 });
 
+test('epic links add-ons to their own offer page, not the base game', () => {
+  const day = 24 * 60 * 60 * 1000;
+  const at = days => new Date(Date.now() + days * day).toISOString();
+  const free = {
+    promotionalOffers: [{
+      promotionalOffers: [{
+        startDate: at(-1),
+        endDate: at(1),
+        discountSetting: { discountPercentage: 0 },
+      }],
+    }],
+  };
+  const payload = {
+    data: {
+      Catalog: {
+        searchStore: {
+          elements: [
+            {
+              id: 'dlc-afterkill',
+              title: 'Dying Light: The Beast - Action Hero Essentials',
+              offerType: 'ADD_ON',
+              urlSlug: 'dying-light-the-beast-afterkill',
+              catalogNs: {
+                mappings: [
+                  { pageSlug: 'dying-light-the-beast-prepurchasetesting02-70d93d', pageType: 'offer' },
+                  { pageSlug: 'dying-light-the-beast-60a36c', pageType: 'productHome' },
+                  { pageSlug: 'dying-light-the-beast-dying-light-the-beast-afterkill-9f2be9', pageType: 'offer' },
+                ],
+              },
+              promotions: free,
+            },
+            {
+              id: 'dlc-hellraid',
+              title: 'Dying Light - Hellraid',
+              offerType: 'ADD_ON',
+              urlSlug: 'dying-light--hellraid',
+              catalogNs: {
+                mappings: [
+                  { pageSlug: 'dying-light--godfather-bundle', pageType: 'offer' },
+                  { pageSlug: 'dying-light', pageType: 'productHome' },
+                  { pageSlug: 'dying-light--hellraid', pageType: 'offer' },
+                ],
+              },
+              promotions: free,
+            },
+            {
+              id: 'edition-deluxe',
+              title: 'Skull and Bones Deluxe Edition',
+              offerType: 'EDITION',
+              urlSlug: 'skull-and-bones--deluxe-edition-y3',
+              catalogNs: {
+                mappings: [
+                  { pageSlug: 'skull-and-bones--premium-edition', pageType: 'offer' },
+                  { pageSlug: 'skull-and-bones', pageType: 'productHome' },
+                  { pageSlug: 'skull-and-bones--deluxe-edition', pageType: 'offer' },
+                ],
+              },
+              promotions: free,
+            },
+            {
+              id: 'base-with-offers',
+              title: 'A Base Game',
+              offerType: 'BASE_GAME',
+              urlSlug: 'base-game',
+              catalogNs: {
+                mappings: [
+                  { pageSlug: 'base-game--deluxe-edition', pageType: 'offer' },
+                  { pageSlug: 'base-game-123456', pageType: 'productHome' },
+                ],
+              },
+              promotions: free,
+            },
+            {
+              id: 'hostile-offer-page',
+              title: 'Hostile Mapping DLC',
+              offerType: 'ADD_ON',
+              urlSlug: 'safe-slug',
+              catalogNs: {
+                mappings: [
+                  { pageSlug: 'https://evil.test/pwn', pageType: 'offer' },
+                  { pageSlug: 'safe-home-123456', pageType: 'productHome' },
+                ],
+              },
+              promotions: free,
+            },
+          ],
+        },
+        upcoming: { elements: [] },
+      },
+    },
+  };
+
+  const result = Model.parseEpic(JSON.stringify(payload));
+  const byId = Object.fromEntries(result.games.map(g => [g.id, g]));
+
+  assert.equal(byId['dlc-afterkill'].url,
+    'https://store.epicgames.com/p/dying-light-the-beast-dying-light-the-beast-afterkill-9f2be9',
+    'a DLC page that prefixes the offer slug and appends a hash');
+  assert.equal(byId['dlc-hellraid'].url,
+    'https://store.epicgames.com/p/dying-light--hellraid',
+    'a DLC page that equals the offer slug');
+  assert.equal(byId['edition-deluxe'].url,
+    'https://store.epicgames.com/p/skull-and-bones--deluxe-edition',
+    'an edition slug with a store variant suffix');
+  assert.equal(byId['base-with-offers'].url,
+    'https://store.epicgames.com/p/base-game-123456',
+    'a base game still uses its product home page');
+  assert.equal(byId['hostile-offer-page'].url,
+    'https://store.epicgames.com/p/safe-home-123456',
+    'an unsafe offer page is dropped by scrubId and cannot escape the Epic host');
+});
+
 test('epic scrubs markup-shaped titles', () => {
   const result = Model.parseEpic(epicFixture());
   const hostile = result.games.find(g => g.id === 'id-markup');
@@ -216,6 +328,10 @@ test('epic asks the catalog for zero-price offers', () => {
   assert.equal(blank.variables.country, null, 'a blank country must be null, not ""');
   assert.equal(blank.variables.priceRange, '[0,0]');
   assert.match(blank.query, /onSale:\s*true/);
+  assert.match(blank.query, /catalogNs\{mappings\{pageSlug pageType\}\}/,
+    'add-on links need every mapping, not only the product home page');
+  assert.ok(!blank.query.includes('mappings(pageType:"productHome")'),
+    'a product-home filter hides the offer page an add-on must link to');
   assert.equal(JSON.parse(Model.epicQuery('de')).variables.country, 'DE');
   assert.equal(JSON.parse(Model.epicQuery('USA')).variables.country, null);
 });
