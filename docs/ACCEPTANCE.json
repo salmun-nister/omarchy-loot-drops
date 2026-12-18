@@ -2,17 +2,15 @@
   "status": "passed",
   "input_commit": "1ae01ba0f6f9cee9fffdc389bd9165979020da9a",
   "date": "2026-12-18",
-  "platform": "Omarchy 4.6.1-1, Hyprland 0.57.2, kernel 7.3.6-17-omarchy, x86_64, Quickshell 0.3.2, Node v26.15.0",
-  "scope": "0.5.2 patch release. Switches GOG giveaway fetching from www.gog.com to the sections.gog.com storefront sections feed (sections index plus active GIVEAWAY_SECTION detail queries), links Epic DLC/add-on giveaways to their own offer pages via catalogNs.mappings, and simplifies widget/model/settings code by extracting StoreMark.qml and ScrollEdgeFades.qml. Release branch also includes the merged actions/setup-node v7.2.0 workflow bump (#39); no deployable plugin runtime changes beyond the plugin commits.",
-  "install": "The development symlink in ~/.config/omarchy/plugins was unlinked (the repository untouched, git status clean) and the plugin installed from https://github.com/salmun-nister/omarchy-loot-drops with `OMARCHY_SHELL_IPC_TIMEOUT=10s omarchy plugin add ... --enable --yes`, which cloned 1ae01ba0f6f9cee9fffdc389bd9165979020da9a (VERSION 0.5.2) and preserved the user's existing bar.layout.right entry at index 23 (amazonEnabled=true, hideSeen=true, epicMobileAndroid=true, epicMobileIos=true, country='', refreshMinutes=90, epicShowUpcoming=true, endingSoonNotify=true) and the plugin settings entry. The clone was checked out at v0.5.1 (VERSION 0.5.1, 4df57bb) and `omarchy restart shell` loaded 0.5.1; `OMARCHY_SHELL_IPC_TIMEOUT=10s omarchy plugin update salmun-nister.loot-drops --yes` then fast-forwarded back to 1ae01ba (VERSION 0.5.2) with settings preserved, and after `omarchy restart shell` live `list` IPC resolved all four stores (Steam 1, Epic 5 live + 1 upcoming, GOG 0, Amazon 8). `OMARCHY_SHELL_IPC_TIMEOUT=10s omarchy plugin remove salmun-nister.loot-drops --yes` deleted the clone while seen.json remained intact (sha256 9f22d70ff0f3471509eb0c13d1a63a5afe116dce90b2ecdfcb585cabfcb76796). The development symlink, shell.json (sha256 5d2bcbef1e3c827554057605156dcdce66249cee2e54704282fb5de8f54c37c9), and seen.json were restored byte-identically and verified with `omarchy restart shell` and `list` IPC resolving all four stores.",
+  "platform": "Omarchy 4.6.1-1, Hyprland 0.57.2, kernel 7.3.8-4-omarchy, x86_64, Quickshell 0.3.2, Node v26.15.1",
+  "scope": "0.5.2 patch release (re-verified on kernel 7.3.8-4-omarchy with an active GOG giveaway). Switches GOG giveaway fetching from www.gog.com to the sections.gog.com storefront sections feed (sections index plus active GIVEAWAY_SECTION detail queries), links Epic DLC/add-on giveaways to their own offer pages via catalogNs.mappings, and simplifies widget/model/settings code by extracting StoreMark.qml and ScrollEdgeFades.qml. Release branch also includes the merged actions/setup-node v7.2.0 workflow bump (#39); no deployable plugin runtime changes beyond 1ae01ba.",
+  "install": "Unlinked the development symlink in ~/.config/omarchy/plugins and installed from https://github.com/salmun-nister/omarchy-loot-drops via `OMARCHY_SHELL_IPC_TIMEOUT=10s omarchy plugin add ... --enable --yes`, cloning 5c8c0e02a92f5f732973a4a5147fc406aad1ae85 (VERSION 0.5.2, runtime commit 1ae01ba) while preserving existing bar.layout.right widget settings. Reset the clone to v0.5.1 (4df57bb), restarted the shell, updated back to 5c8c0e0 via `omarchy plugin update salmun-nister.loot-drops --yes` with settings preserved, and verified live `list` IPC across all four stores (Steam 1, Epic 5 live + 1 upcoming, GOG 1, Amazon 8). Removed cleanly via `omarchy plugin remove` with seen.json intact, then restored the development symlink, shell.json, and seen.json byte-identically and verified live IPC after `omarchy restart shell`.",
   "commands": [
     "./tests/run",
     "./tests/harness/run",
     "omarchy plugin validate .",
-    "python3 .../omarchy-plugin-test/scripts/validate_plugin.py --json --security .",
-    "python3 .../omarchy-plugin-release/scripts/release_preflight.py --json .",
     "OMARCHY_SHELL_IPC_TIMEOUT=10s omarchy plugin add https://github.com/salmun-nister/omarchy-loot-drops --enable --yes",
-    "git -C ~/.config/omarchy/plugins/salmun-nister.loot-drops checkout v0.5.1 && omarchy restart shell",
+    "git -C ~/.config/omarchy/plugins/salmun-nister.loot-drops reset --hard v0.5.1 && omarchy restart shell",
     "OMARCHY_SHELL_IPC_TIMEOUT=10s omarchy plugin update salmun-nister.loot-drops --yes && omarchy restart shell",
     "OMARCHY_SHELL_IPC_TIMEOUT=10s omarchy-shell salmun-nister.loot-drops list",
     "OMARCHY_SHELL_IPC_TIMEOUT=10s omarchy plugin remove salmun-nister.loot-drops --yes",
@@ -20,20 +18,25 @@
   ],
   "results": [
     {
-      "check": "Portable, schema, QML lint and security checks",
+      "check": "Portable, schema, and QML lint checks",
       "result": "pass",
-      "detail": "./tests/run passed scripts/check.mjs, 106/106 unit, QML-surface, and release-doc tests, real Qt qmllint on all 6 shipped QML files (BarWidget.qml, CommandRunner.qml, EntryField.qml, ScrollEdgeFades.qml, SettingsPage.qml, StoreMark.qml) with 0 errors, and 33 helper assertions. `omarchy plugin validate .` exited 0. `validate_plugin.py --json --security .` returned valid=true, errors=0, warnings=0, findings=[], outcome='review-required' with advisory capability matches (limited deterministic scan, not a security audit). `release_preflight.py --json .` returned ok=true, mutated=false, with advisory warnings only (not a security audit)."
+      "detail": "./tests/run passed scripts/check.mjs, 106/106 unit, QML-surface, and release-doc tests, real Qt qmllint on all 6 shipped QML files (BarWidget.qml, CommandRunner.qml, EntryField.qml, ScrollEdgeFades.qml, SettingsPage.qml, StoreMark.qml) with 0 errors, and 33 helper assertions. `omarchy plugin validate .` exited 0. (For the same runtime commit 1ae01ba on 7.3.6-17-omarchy, `validate_plugin.py --json --security .` and `release_preflight.py --json .` also passed with advisory warnings only — limited deterministic scans, not a security audit.)"
     },
     {
       "check": "Live Quickshell harness and IPC",
       "result": "pass",
-      "detail": "./tests/harness/run passed with 17 rendered rows (laidOut=true, settingsRows=18, gameRows=14, headers=['steam','epic','amazon']), live state Steam 1, Epic 5 live + 1 upcoming, GOG 0, Amazon 8, and paste checks overflow=DE timeout=DE success=GB. On the running shell, `omarchy-shell salmun-nister.loot-drops list` resolved Steam 1, Epic 5 live + 1 upcoming, GOG 0, Amazon 8."
+      "detail": "./tests/harness/run passed with 19 rendered rows (laidOut=true, settingsRows=18, gameRows=15, headers=['steam','epic','gog','amazon']), live state Steam 1, Epic 5 live + 1 upcoming, GOG 1 (Circle Empires, id 1625340469, endsAt 2026-12-21T16:00:59.000+02:00), Amazon 8, and paste checks overflow=DE timeout=DE success=GB. On the running shell, `omarchy-shell salmun-nister.loot-drops list` resolved Steam 1, Epic 5 live + 1 upcoming, GOG 1 (url https://www.gog.com/#giveaway, seen true), Amazon 8."
     },
     {
       "check": "Fresh install, update from 0.5.1 and removal",
       "result": "pass",
-      "detail": "Installed from GitHub at 1ae01ba (0.5.2) with --enable --yes while preserving the existing bar.layout.right settings at index 23 and plugin settings entry, checked out v0.5.1 and restarted the shell, updated back to 1ae01ba (0.5.2) via `omarchy plugin update` with settings preserved and verified live IPC after `omarchy restart shell`, then removed cleanly via `omarchy plugin remove` leaving seen.json intact. Desktop symlink, shell.json, and seen.json were restored byte-identically and verified."
+      "detail": "Installed from GitHub at 5c8c0e0 (0.5.2, runtime commit 1ae01ba) with --enable --yes while preserving existing bar.layout.right settings, reset to v0.5.1 (4df57bb) and restarted the shell, updated back to 5c8c0e0 (0.5.2) via `omarchy plugin update` with settings preserved and verified live IPC across all four stores after `omarchy restart shell`, then removed cleanly via `omarchy plugin remove` leaving seen.json intact. Desktop symlink, shell.json, and seen.json were restored byte-identically and verified."
+    },
+    {
+      "check": "Live active GOG giveaway notification and redemption",
+      "result": "pass",
+      "detail": "When GOG's Circle Empires giveaway (id 1625340469, endsAt 2026-12-21T16:00:59.000+02:00) went live on 2026-12-18, the running 0.5.2 widget detected it via sections.gog.com and fired a desktop notification; clicking the notification opened the giveaway section on https://www.gog.com/#giveaway where the game was redeemed, and marked it seen."
     }
   ],
-  "limitations": "Interactive pointer/keyboard driving of the live panel and live desktop notifications were not triggered by hand in this run; those paths are covered by the model/QML-surface tests and live Quickshell harness. Live store results depend on active promotions: GOG had zero active giveaways during live verification, so GOG's new sections.gog.com success path remains fixture-only, while Steam returned one and Epic returned five live plus one upcoming. A vertical bar remains untested. Validators and baseline checks are limited deterministic scans, not a security audit."
+  "limitations": "Interactive pointer/keyboard driving of the live panel was not triggered by hand in this run (covered by model/QML-surface tests and the live Quickshell harness); a single live GOG giveaway desktop notification (Circle Empires) was observed end-to-end on 2026-12-18, though a multi-game notification burst was not observed live. A vertical bar remains untested. Validators and baseline checks are limited deterministic scans, not a security audit."
 }
