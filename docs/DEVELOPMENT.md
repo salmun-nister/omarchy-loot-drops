@@ -50,8 +50,8 @@ captures with added expired and free-to-play entries, so the parser's rejections
 are asserted against a real shape.
 `gog-no-giveaway.json` is a real `sections.gog.com/v1/pages/2f` capture with no
 `GIVEAWAY_SECTION`, and `gog-giveaway.json` matches the captured
-`GIVEAWAY_SECTION` detail shape (rebased on `now` in `model.test.mjs`). An
-active GOG giveaway is still awaiting end-to-end observation on this desktop.
+`GIVEAWAY_SECTION` detail shape (rebased on `now` in `model.test.mjs`). Both
+empty and active GOG giveaway paths have been verified live on this desktop.
 See `DESIGN.md`.
 
 ## Live testing on this machine
@@ -61,24 +61,21 @@ omarchy plugin add . --enable right     # or clone into ~/.config/omarchy/plugin
 omarchy-shell shell rescanPlugins
 ```
 
-The harness redirects the state directory, so running it will not disturb the
-real `seen.json` and will not fire notifications — its settings mute every
-store's bell. To exercise notifications for real, install it and wait for an
-actual giveaway, or temporarily point the widget at a fixture.
+The harness uses a temporary state directory and mutes every store's bell, so it
+will not disturb `seen.json` or fire notifications. To test notifications live,
+install the plugin and wait for a real giveaway or point it at a fixture.
 
-Worth checking by hand: the Settings page from the gear and `,` (including `Esc`
-returning to the list), a store switched off disappearing from the list and
-coming back silently, a bell muted, an empty store (GOG is empty right now,
-which is the easy case to observe), and a store that is unreachable. Use the eye
-to hide a seen game and confirm the per-store count replaces it, and that the
-footer stays put while a long list scrolls. Switch on Epic's Android and iOS
-feeds and confirm their rows carry the platform glyph and that turning one on
-does not fire a burst of notifications for games already free. Amazon Luna is off
-by default; switching it on adds a Chromium render to each refresh, so its first
-live check should confirm the grid arrives and the panel lists the games.
-Vertical bars are untested; the widget uses
-`bar.fontFamily` and inherits the host orientation, but nothing has been observed
-on one.
+Manual checklist:
+- Open Settings from the gear and `,`; confirm `Esc` returns to the list.
+- Switch a store off (removed from list) and back on (re-primes silently); mute
+  a bell; verify empty and unreachable store states.
+- Toggle **Hide seen** (`v` / eye) and confirm per-store hidden counts and
+  pinned footer scrolling.
+- Enable Epic's Android/iOS feeds and confirm platform glyphs with no initial
+  notification burst.
+- Enable Amazon Luna and confirm the Chromium-rendered claims grid populates.
+
+Vertical bars remain untested.
 
 ## Removing
 
