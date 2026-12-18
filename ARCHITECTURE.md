@@ -18,6 +18,8 @@ while notifications must continue, and document the shutdown path when you do.
 | `BarWidget.qml` | Entry point. Transport, persistence, panel rendering, lifecycle. |
 | `CommandRunner.qml` | Synchronized `Process` + `StdioCollector` wrapper emitting `finished(exitCode, output)` only after both process exit and stdout flush. |
 | `SettingsPage.qml` | Extracted in-panel Settings `ListView` with store/general controls and pinned Exit Settings footer. |
+| `StoreMark.qml` | Shared store logo glyph / colorized Epic SVG mark used by list and Settings headings. |
+| `ScrollEdgeFades.qml` | Shared top and bottom scroll edge fade + chevron overlay for scrolling lists. |
 | `EntryField.qml` | Single-line Settings input drawn from key events, so no Qt text input reads the clipboard. |
 | `EntryEdit.js` | Pure text-editing and clipboard-cleanup functions for `EntryField.qml`. No I/O. |
 | `Model.js` | Pure functions: parse, allowlist, diff, notify, copy. No I/O. |
@@ -59,7 +61,7 @@ re-records silently rather than announcing what it missed.
 own `CommandRunner`, so a slow or hanging store cannot delay the others and one
 failure cannot mask the rest. Output is capped by `lib/capped-run` before
 anything is parsed, and `Model.httpResultAction` separates process exit codes,
-HTTP status codes (accepting GOG's `404` as empty), and missing Chromium (`exit 127`).
+HTTP status codes, and missing Chromium (`exit 127`).
 Failed stores schedule per-store exponential backoff retries with jitter while
 preserving their last good game list.
 
@@ -71,8 +73,13 @@ store's catalog GraphQL instead, filtered to offers currently on sale in the
 zero-price band, then to zero-discount windows whose `endDate` is still in the
 future, because Epic keeps expired promotions in the array. A second alias in
 the same GraphQL request queries Epic's `freegames` pool for upcoming offers
-(`epicShowUpcoming`) with no extra round trip. GOG answers `404` when nothing is
-running, which is a healthy empty store rather than an error.
+(`epicShowUpcoming`) with no extra round trip. GOG's public giveaway banner
+lives in `sections.gog.com/v1/pages/2f?locale=en-US`: an empty storefront
+answers `200` with no `GIVEAWAY_SECTION` (one request), and when one is live a
+second GET reads `sections.gog.com/v1/pages/2f/sections/<sectionId>?locale=en-US`
+for `properties.product` and `properties.endDate`. Clicks open GOG's homepage
+claim banner (`https://www.gog.com/#giveaway`), because the `/game/<slug>` page
+can still show a paid discount price while a banner giveaway is running.
 
 Epic's mobile programme is separate from PC and has no web GraphQL presence:
 `platform=android` and `platform=ios` on the platform discover feed are each
@@ -147,7 +154,8 @@ External text uses `Text.PlainText` throughout, including inside delegates.
 `tests/model.test.mjs` loads `Model.js` as plain JavaScript and drives it against
 saved fixtures: the real Steam payload, a hand-built Epic payload covering
 expired, paid and upcoming offers, Epic's real Android and iOS discover feeds
-with added expired and free-to-play entries, GOG's giveaway and 404 shapes, and a
+with added expired and free-to-play entries, GOG's storefront sections index
+and `GIVEAWAY_SECTION` detail shapes, and a
 real signed-out Amazon Luna claims page. It is where the URL allowlist, the title
 scrub and the silencing rules are pinned.
 

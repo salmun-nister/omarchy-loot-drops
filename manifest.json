@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "salmun-nister.loot-drops",
   "name": "Loot Drops",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "author": "salmun-nister",
   "license": "MIT",
   "description": "Watch Steam, Epic, GOG, and Amazon Luna for games that are free to keep, and get a desktop notification the moment a limited-time giveaway appears.",
@@ -137,28 +137,28 @@
         "type": "boolean",
         "label": "Steam notifications",
         "defaultValue": true,
-        "description": "Notify when a newly free game appears on Steam. Turn this off to keep watching a store without notifications; the panel shows a crossed-out bell."
+        "description": "Notify when a newly free game appears on Steam. Turn this off to keep watching a store without notifications; its unseen games still appear in the panel and light the bar dot."
       },
       {
         "key": "epicNotify",
         "type": "boolean",
         "label": "Epic notifications",
         "defaultValue": true,
-        "description": "Notify when a newly free game appears on Epic. Turn this off to keep watching a store without notifications; the panel shows a crossed-out bell."
+        "description": "Notify when a newly free game appears on Epic. Turn this off to keep watching a store without notifications; its unseen games still appear in the panel and light the bar dot."
       },
       {
         "key": "gogNotify",
         "type": "boolean",
         "label": "GOG notifications",
         "defaultValue": true,
-        "description": "Notify when a newly free game appears on GOG. Turn this off to keep watching a store without notifications; the panel shows a crossed-out bell."
+        "description": "Notify when a newly free game appears on GOG. Turn this off to keep watching a store without notifications; its unseen games still appear in the panel and light the bar dot."
       },
       {
         "key": "amazonNotify",
         "type": "boolean",
         "label": "Amazon Luna notifications",
         "defaultValue": true,
-        "description": "Notify when a newly free game appears on Amazon Luna. Turn this off to keep watching the store without notifications; the panel shows a crossed-out bell."
+        "description": "Notify when a newly free game appears on Amazon Luna. Turn this off to keep watching the store without notifications; its unseen games still appear in the panel and light the bar dot."
       },
       {
         "key": "country",

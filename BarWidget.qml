@@ -2,7 +2,6 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Controls
-import QtQuick.Effects
 import Quickshell
 import Quickshell.Io
 import qs.Commons
@@ -42,10 +41,10 @@ Panel {
   readonly property string cappedRun: pluginFile("lib/capped-run")
   readonly property string seenStatePath: pluginFile("lib/seen-state")
 
-  // curl is told to give up at this deadline, and a fetch that overruns exits
-  // non-zero, which the per-store onExited turns into an unreachable store. A
-  // QML-side timer was tried and removed: the widget's Process is not a process
-  // group leader, so it cannot signal its own child safely. See DESIGN.md.
+  // Passed to curl (--max-time) and timeout (Amazon) so a hanging fetch exits
+  // non-zero and CommandRunner.onFinished marks the store unreachable. Process
+  // is not a process group leader, so deadlines are enforced by the child rather
+  // than a QML timer. See DESIGN.md.
   readonly property int fetchDeadlineMs: 20000
 
   function pluginFile(relative) {
@@ -65,21 +64,6 @@ Panel {
   readonly property int markSize: Style.font.heading
   readonly property int storeIndent: Style.spacing.sm + markSize + Style.space(8)
 
-  // Settings geometry. Every row uses the same label→control gap, and the
-  // controls sit on shared columns so switches, dropdowns and inputs line
-  // up down the page.
-  readonly property int settingsGap: Style.space(6)
-  readonly property int settingsStoreLabel1: Style.space(56)
-  readonly property int settingsStoreLabel2: Style.space(92)
-  readonly property int settingsCol2X: Style.space(170)
-  readonly property int settingsLabelColumn: Style.space(170)
-  readonly property int settingsToggleWidth: Style.space(54)
-  // ToggleSwitch draws its track inset by cursorPad so the hover ring fits
-  // inside its own bounds; shifting the switch left by that inset lands the
-  // track's left edge on the shared control column.
-  readonly property int settingsTogglePad: Style.space(6)
-  readonly property int settingsControlWidth: Style.space(96)
-
   // Which Settings field, if any, is taking keys. The panel's key catcher runs
   // before its children, so it must stand aside while a field is being edited
   // or typing would drive the panel instead of the field.
@@ -88,11 +72,8 @@ Panel {
     if (focused) root.activeEditor = field
     else if (root.activeEditor === field) root.activeEditor = null
   }
-  // Return the keyboard to the panel unless another field has taken it. A
-  // click straight from one field into the other must not pull focus back.
-  // Only an explicit finish (Enter, Tab, Escape) comes through here: a field
-  // that merely lost the focus keeps it, so the clipboard picker can close
-  // and paste into it with Shift+Insert.
+  // Return keyboard focus to the panel on explicit finish (Enter/Tab/Escape),
+  // unless another Settings field has already claimed focus.
   function leaveEditor(field) {
     Qt.callLater(function() {
       if (root.activeEditor && root.activeEditor !== field) return
@@ -153,6 +134,10 @@ Panel {
   // checkEpicAssembly() once every expected part has answered.
   property var epicParts: null
   property bool epicRefetchPending: false
+  // GOG two-step fetch buffer: step 1 reads the storefront sections index
+  // (sections.gog.com/v1/pages/2f) and step 2 fetches each GIVEAWAY_SECTION
+  // detail sequentially so an empty storefront costs only one request.
+  property var gogState: null
   property double lastSuccessAt: 0
   property double nowMs: Date.now()
   property bool cursorActive: false
@@ -166,9 +151,6 @@ Panel {
   // still pointer reports the same scene point; only a changed point means the
   // mouse itself moved.
   property point lastPointerScene: Qt.point(-1, -1)
-  // Which store the pointer or cursor last touched.
-  property string targetStore: ""
-  // Temporary footer feedback shown after copying a game link.
   property string copyFeedbackText: ""
   // One-line summary of disabled stores, for the footer. Empty when all
   // stores are on or every store is off (the all-off message stands alone).
@@ -191,18 +173,13 @@ Panel {
     if (sentence.length > 38) return "Multiple stores are disabled"
     return sentence + (names.length === 1 ? " is disabled" : " are disabled")
   }
-  // Whether the panel is currently showing the keyboard shortcuts.
   property bool showShortcuts: false
-  // Whether the panel is showing the in-panel settings page instead of the
-  // store list.
   property bool showSettings: false
   // Hover claims are suppressed briefly after a toggle reshapes the list,
   // so a row sliding under a still pointer cannot steal the highlight for
   // a frame before the layout settles.
   property double hoverSuppressUntil: 0
 
-  // Stale tracks the refresh interval, so it stays meaningful however often the
-  // stores are being polled.
   readonly property int staleAfter: Model.staleAfterMs(refreshMinutes)
   readonly property bool stale: lastSuccessAt > 0
     && nowMs - lastSuccessAt >= staleAfter
@@ -215,7 +192,6 @@ Panel {
     lastSuccessAt, nowMs, anyBusy, staleAfter)
   readonly property var activeStores: Model.activeStores(storesOn)
   readonly property var visibleGames: visibleGameList()
-  // How many rows the panel's ListView actually instantiated.
   readonly property int renderedRows: panelList.count
 
   // Whether any enabled store currently has a retry scheduled. Drives the 5s
@@ -248,16 +224,18 @@ Panel {
     return m.contentHeight > 0 && m.height > 0
   }
 
+  readonly property var activeBuckets: enabledBuckets()
+
   // Whether an enabled store has any game at all. This reads the buckets rather
   // than the filtered rows, so hiding seen games cannot make the mark look
   // empty while the store still has something.
-  readonly property bool hasGames: Model.totalGames(enabledBuckets()) > 0
+  readonly property bool hasGames: Model.totalGames(activeBuckets) > 0
 
   // Games on offer that the user has not acknowledged yet. Independent of
   // notifications: a muted store still has something you have not looked at.
   // Only enabled stores count, because a switched-off store's rows are hidden
   // and its markers could never be cleared from the panel.
-  readonly property bool hasUnseen: Model.hasUnseen(seenState, enabledBuckets())
+  readonly property bool hasUnseen: Model.hasUnseen(seenState, activeBuckets)
 
   function newBucket() {
     return {
@@ -355,25 +333,16 @@ Panel {
       var current = bucket(store)
       // Unseen first, then seen: the rows that still need action always
       // read above the muted ones, whichever arrival order they came in.
-      var acknowledged = Model.acknowledgedOf(seenState, store)
-      var acked = {}
-      for (var a = 0; a < acknowledged.length; a++) acked[acknowledged[a]] = true
-      var ordered = []
+      var acked = acknowledgedIds[store] || {}
+      var unseenGames = []
       var seenGames = []
       var all = visibleGamesFor(store)
       for (var g = 0; g < all.length; g++) {
         if (acked[all[g] && all[g].id]) seenGames.push(all[g])
-        else ordered.push(all[g])
+        else unseenGames.push(all[g])
       }
-      ordered = ordered.concat(seenGames)
-      var shown = ordered
-      var hidden = 0
-      if (hideSeen) {
-        var split = Model.splitSeenGames(ordered,
-          Model.acknowledgedOf(seenState, store))
-        shown = split.shown
-        hidden = split.hidden
-      }
+      var shown = hideSeen ? unseenGames : unseenGames.concat(seenGames)
+      var hidden = hideSeen ? seenGames.length : 0
       var upcoming = (store === "epic" && epicShowUpcoming && Array.isArray(current.upcoming))
         ? (epicHideAddOns ? Model.filterEpicAddOns(current.upcoming, true) : current.upcoming)
         : []
@@ -453,9 +422,13 @@ Panel {
     persist(patch)
   }
 
-  function exitSettings() {
-    root.showSettings = false
+  function setShowSettings(show) {
+    root.showSettings = show
     Qt.callLater(function() { keyCatcher.forceActiveFocus() })
+  }
+
+  function exitSettings() {
+    setShowSettings(false)
   }
 
   function enabledKey(store) { return store + "Enabled" }
@@ -483,8 +456,6 @@ Panel {
     return out
   }
 
-  // The settings page as a flat row model: a heading then switch rows per
-  // store, then a general section.
   function settingsRows() {
     var rows = []
     for (var i = 0; i < Model.STORES.length; i++) {
@@ -493,20 +464,20 @@ Panel {
       rows.push({ kind: "store", label: "", store: store })
       if (store === "steam") {
         rows.push({ kind: "toggle", label: "Open in Steam client",
-                    setting: "steamUseClient", store: store, what: "steamUseClient" })
+                    setting: "steamUseClient", store: store })
       } else if (store === "epic") {
         rows.push({ kind: "platforms", label: "", store: store })
         rows.push({ kind: "toggle", label: "Hide add-ons / DLC",
-                    setting: "epicHideAddOns", store: store, what: "epicHideAddOns" })
+                    setting: "epicHideAddOns", store: store })
         rows.push({ kind: "toggle", label: "Show upcoming games",
-                    setting: "epicShowUpcoming", store: store, what: "epicShowUpcoming" })
+                    setting: "epicShowUpcoming", store: store })
       }
     }
     rows.push({ kind: "heading", label: "General" })
     rows.push({ kind: "toggle", label: "Hide seen games",
-                setting: "hideSeen", store: "", what: "hideSeen" })
+                setting: "hideSeen", store: "" })
     rows.push({ kind: "toggle", label: "Ending soon reminders",
-                setting: "endingSoonNotify", store: "", what: "endingSoonNotify" })
+                setting: "endingSoonNotify", store: "" })
     rows.push({ kind: "sliderRefresh", label: "Refresh interval" })
     rows.push({ kind: "sliderNotify", label: "Store notification limit" })
     rows.push({ kind: "country", label: "Store country" })
@@ -515,33 +486,37 @@ Panel {
 
   function settingsToggleChecked(entry) {
     if (!entry) return false
-    if (entry.what === "hideSeen") return hideSeen
-    if (entry.what === "endingSoonNotify") return endingSoonNotify
-    if (entry.what === "steamUseClient") return steamUseClient
-    if (entry.what === "epicHideAddOns") return epicHideAddOns
-    if (entry.what === "epicShowUpcoming") return epicShowUpcoming
+    var key = entry.setting
+    if (key === "hideSeen") return hideSeen
+    if (key === "endingSoonNotify") return endingSoonNotify
+    if (key === "steamUseClient") return steamUseClient
+    if (key === "epicHideAddOns") return epicHideAddOns
+    if (key === "epicShowUpcoming") return epicShowUpcoming
     return false
   }
 
   function settingsToggleFlip(entry) {
     if (!entry) return
-    if (entry.what === "hideSeen") {
+    var key = entry.setting
+    if (key === "hideSeen") {
       toggleHideSeen()
-    } else if (entry.what === "endingSoonNotify") {
+    } else if (key === "endingSoonNotify") {
       var next = !endingSoonNotify
       persist({ endingSoonNotify: next })
       if (next) checkEndingSoonReminders()
-    } else if (entry.what === "steamUseClient") {
+    } else if (key === "steamUseClient") {
       persist({ steamUseClient: !steamUseClient })
-    } else if (entry.what === "epicHideAddOns") {
+    } else if (key === "epicHideAddOns" || key === "epicShowUpcoming") {
       snapPanelHeight()
-      persist({ epicHideAddOns: !epicHideAddOns })
-      resetSelectionAfterToggle()
-    } else if (entry.what === "epicShowUpcoming") {
-      snapPanelHeight()
-      persist({ epicShowUpcoming: !epicShowUpcoming })
-      resetSelectionAfterToggle()
+      persist({ [key]: !settingsToggleChecked(entry) })
+      suppressHover()
     }
+  }
+
+  function refetchEpic() {
+    if (storesOn.epic !== true) return
+    if (bucket("epic").busy) epicRefetchPending = true
+    else startFetch("epic")
   }
 
   // Country changes affect Steam and Epic listings; re-prime them silently and
@@ -559,20 +534,12 @@ Panel {
     }
     if (unprimed) persistSeen()
     if (storesOn.steam === true && !bucket("steam").busy) startFetch("steam")
-    if (storesOn.epic === true) {
-      if (bucket("epic").busy) epicRefetchPending = true
-      else startFetch("epic")
-    }
-  }
-
-  function displayBuckets() {
-    return enabledBuckets()
+    refetchEpic()
   }
 
   // Switching a store off stops it being fetched at all; switching it back on
   // re-records silently rather than announcing everything it missed.
   function toggleStore(store) {
-    targetStore = store
     suppressHover()
     var turningOn = storesOn[store] !== true
     persist({ [enabledKey(store)]: turningOn })
@@ -588,7 +555,6 @@ Panel {
   }
 
   function toggleBell(store) {
-    targetStore = store
     persist({ [notifyKey(store)]: notifyOn[store] !== true })
   }
 
@@ -598,10 +564,6 @@ Panel {
     pointerIndex = -1
     selectedIndex = -1
     lastPointerScene = Qt.point(-1, -1)
-  }
-
-  function resetSelectionAfterToggle() {
-    suppressHover()
   }
 
   function epicMobileKey(platform) {
@@ -621,18 +583,13 @@ Panel {
       seenState = Model.unprimeStore(seenState, "epic")
       persistSeen()
     }
-    resetSelectionAfterToggle()
-    if (turningOn && storesOn.epic === true) {
-      if (bucket("epic").busy) epicRefetchPending = true
-      else startFetch("epic")
-    }
+    if (turningOn) refetchEpic()
   }
 
-  // The eye hides games the user has already marked seen.
   function toggleHideSeen() {
     snapPanelHeight()
     persist({ hideSeen: !hideSeen })
-    resetSelectionAfterToggle()
+    suppressHover()
   }
 
   // KeyboardPanel animates drawnHeight whenever it changes while live
@@ -659,29 +616,32 @@ Panel {
     return false
   }
 
-  // Acknowledge one game, clearing its marker and letting the bar dot go out
-  // once every new game has been marked. Only moves/scrolls the keyboard cursor
-  // when the keyboard cursor is actually active.
-  function markSeen(store, id) {
+  // Apply a single-game seen-state transition while preserving keyboard cursor
+  // position when the keyboard cursor is active.
+  function applySeenChange(store, id, nextStateFn) {
     if (!seenLoaded) return
     var key = store + ":" + id
     var prevPos = cursorActive ? gameRowIndexes().indexOf(selectedIndex) : -1
-    seenState = Model.acknowledgeGame(seenState, store, id)
+    seenState = nextStateFn()
     persistSeen()
     if (cursorActive) setCursorById(key, prevPos)
   }
 
-  // Mark every currently visible game across enabled stores as seen.
+  function markSeen(store, id) {
+    applySeenChange(store, id, function() {
+      return Model.acknowledgeGame(seenState, store, id)
+    })
+  }
+
   function markAllSeen() {
     if (!seenLoaded || !hasUnseen) return
     var key = cursorActive ? keepSelectedId() : ""
-    seenState = Model.acknowledgeAll(seenState, enabledBuckets())
+    seenState = Model.acknowledgeAll(seenState, activeBuckets)
     persistSeen()
-    if (hideSeen) resetSelectionAfterToggle()
+    if (hideSeen) suppressHover()
     else if (cursorActive) setCursorById(key)
   }
 
-  // The game the highlight is on, keyboard or pointer.
   function highlightedGame() {
     if (cursorActive) return selectedGame()
     if (pointerIndex >= 0 && pointerIndex < visibleGames.length) {
@@ -691,17 +651,12 @@ Panel {
     return null
   }
 
-  // Flip a game's seen state: an unseen game is acknowledged, a seen one is
-  // forgotten and its marker comes back.
   function toggleSeen(store, id) {
-    if (!seenLoaded) return
-    var key = store + ":" + id
-    var prevPos = cursorActive ? gameRowIndexes().indexOf(selectedIndex) : -1
-    seenState = gameUnseen(store, id)
-      ? Model.acknowledgeGame(seenState, store, id)
-      : Model.forgetGame(seenState, store, id)
-    persistSeen()
-    if (cursorActive) setCursorById(key, prevPos)
+    applySeenChange(store, id, function() {
+      return gameUnseen(store, id)
+        ? Model.acknowledgeGame(seenState, store, id)
+        : Model.forgetGame(seenState, store, id)
+    })
   }
 
   function toggleHighlighted() {
@@ -740,8 +695,6 @@ Panel {
     saveSeenProc.running = true
   }
 
-  // Each enabled store is fetched by its own process, so a slow or hanging
-  // store cannot delay the others and one failure cannot mask the rest.
   function refresh() {
     if (!seenLoaded) return
     for (var i = 0; i < Model.STORES.length; i++) {
@@ -756,16 +709,126 @@ Panel {
     updateBusy()
   }
 
+  function cappedStart(proc, cmd) {
+    proc.start([root.python, root.cappedRun, String(Model.MAX_BYTES)].concat(cmd))
+  }
+
   function startFetch(store) {
     setBucket(store, { busy: true, retryAt: 0 })
     if (store === "epic") {
       beginEpicAssembly()
       return
     }
-    var proc = fetchProcs[store]
-    proc.start([root.python, root.cappedRun, String(Model.MAX_BYTES)]
-      .concat(fetchArgs(store)))
+    if (store === "gog") {
+      beginGogFetch()
+      return
+    }
+    cappedStart(fetchProcs[store], fetchArgs(store))
     updateBusy()
+  }
+
+  function abortGogIfDisabled() {
+    if (storesOn.gog === true) return false
+    gogState = null
+    setBucket("gog", { busy: false, retryAt: 0 })
+    updateBusy()
+    return true
+  }
+
+  function beginGogFetch() {
+    gogState = { queue: [], games: [], httpFailed: 0, parseFailed: 0 }
+    cappedStart(gogProc, fetchArgsGog(sourceUrl("gog")))
+    updateBusy()
+  }
+
+  function handleGogPageFinished(exitCode, output) {
+    if (!gogState || abortGogIfDisabled()) return
+    var action = Model.httpResultAction("gog", exitCode, output)
+    if (!action.ok) {
+      gogState = null
+      fail("gog", action.error, action.retryable)
+      return
+    }
+    var parsed
+    try {
+      parsed = Model.parseGogPage(action.body)
+    } catch (e) {
+      gogState = null
+      fail("gog", "Store returned an unexpected response", true)
+      return
+    }
+    if (!parsed.ok) {
+      gogState = null
+      fail("gog", "Store returned an unexpected response", true)
+      return
+    }
+    if (parsed.sectionIds.length === 0) {
+      gogState = null
+      succeed("gog", [])
+      return
+    }
+    gogState.queue = parsed.sectionIds.slice()
+    fetchNextGogSection()
+  }
+
+  function fetchNextGogSection() {
+    if (!gogState || abortGogIfDisabled()) return
+    while (gogState.queue.length > 0) {
+      var sid = gogState.queue.shift()
+      var url = Model.gogSectionUrl(sid)
+      if (!url) {
+        gogState.parseFailed++
+        continue
+      }
+      cappedStart(gogSectionProc, fetchArgsGog(url))
+      return
+    }
+    finishGogAssembly()
+  }
+
+  function handleGogSectionFinished(exitCode, output) {
+    if (!gogState || abortGogIfDisabled()) return
+    var action = Model.httpResultAction("gog", exitCode, output)
+    if (!action.ok) {
+      gogState.httpFailed++
+    } else {
+      var parsed
+      try {
+        parsed = Model.parseGog(action.body, Date.now())
+      } catch (e) {
+        parsed = null
+      }
+      if (!parsed || !parsed.ok) {
+        gogState.parseFailed++
+      } else if (parsed.games && parsed.games.length > 0) {
+        for (var i = 0; i < parsed.games.length; i++) gogState.games.push(parsed.games[i])
+      }
+    }
+    if (gogState.queue.length > 0) {
+      // Defer chaining to the next event loop turn so gogSectionProc is never
+      // restarted synchronously inside its own onFinished signal.
+      Qt.callLater(fetchNextGogSection)
+    } else {
+      finishGogAssembly()
+    }
+  }
+
+  function finishGogAssembly() {
+    var state = gogState
+    gogState = null
+    var result = Model.gogAssemblyResult(state)
+    if (!result) {
+      fail("gog", "Store returned an unexpected response", true)
+      return
+    }
+    if (result.mode === "partial") {
+      succeed("gog", result.games, false)
+      scheduleRetry("gog", result.errorLabel || "Could not reach GOG", true)
+    } else if (result.mode === "fail") {
+      fail("gog", result.errorLabel || "Could not reach GOG", true)
+    } else {
+      succeed("gog", result.games, true)
+    }
   }
 
   // Start the PC catalog fetch plus whichever mobile platform feeds are
@@ -789,14 +852,11 @@ Panel {
     for (var i = 0; i < wanted.length; i++) {
       var which = wanted[i]
       if (which === "pc") {
-        epicProc.start([root.python, root.cappedRun, String(Model.MAX_BYTES)]
-          .concat(fetchArgs("epic")))
+        cappedStart(epicProc, fetchArgs("epic"))
       } else if (which === "android") {
-        epicMobileAndroidProc.start([root.python, root.cappedRun, String(Model.MAX_BYTES)]
-          .concat(fetchArgsMobile("android")))
+        cappedStart(epicMobileAndroidProc, fetchArgsMobile("android"))
       } else {
-        epicMobileIosProc.start([root.python, root.cappedRun, String(Model.MAX_BYTES)]
-          .concat(fetchArgsMobile("ios")))
+        cappedStart(epicMobileIosProc, fetchArgsMobile("ios"))
       }
     }
     updateBusy()
@@ -839,30 +899,37 @@ Panel {
     }
   }
 
-  function fetchArgs(store) {
-    // Amazon is rendered rather than requested, so a browser is its transport.
-    if (store === "amazon") return amazonArgs()
+  function curlArgs(url, extraHeaders, postBody) {
     var deadlineSeconds = Math.ceil(fetchDeadlineMs / 1000)
     var args = [
       // Drop -f so HTTP 4xx/5xx deliver their status code via --write-out and
-      // are classified cleanly by Model.httpResultAction without masking GOG's
-      // healthy 404 or turning 5xx into a parse error.
+      // are classified cleanly by Model.httpResultAction rather than turning
+      // 4xx/5xx into a parse error.
       "curl", "-sS", "--max-time", String(deadlineSeconds),
       // --max-filesize is only honoured against a declared Content-Length, so
       // capped-run is what actually bounds a response that streams.
       "--max-filesize", String(Model.MAX_BYTES),
-      "-A", Model.USER_AGENT,
+      "-A", Model.USER_AGENT
+    ]
+    if (extraHeaders) args = args.concat(extraHeaders)
+    if (postBody !== undefined) args.push("--data", postBody)
+    args.push("--write-out", "\n%{http_code}", url)
+    return args
+  }
+
+  function fetchArgs(store) {
+    if (store === "amazon") return amazonArgs()
+    var headers = [
       "-H", "Accept: application/json,text/html;q=0.9",
       // Steam's search endpoint only answers with JSON for an XHR.
-      "-H", "X-Requested-With: XMLHttpRequest",
-      "--write-out", "\n%{http_code}"
+      "-H", "X-Requested-With: XMLHttpRequest"
     ]
+    var postBody
     if (store === "epic") {
-      args.push("-H", "Content-Type: application/json",
-        "--data", Model.epicQuery(country))
+      headers.push("-H", "Content-Type: application/json")
+      postBody = Model.epicQuery(country)
     }
-    args.push(sourceUrl(store))
-    return args
+    return curlArgs(sourceUrl(store), headers, postBody)
   }
 
   function amazonArgs() {
@@ -888,62 +955,42 @@ Panel {
     }
     if (store === "epic") return "https://store.epicgames.com/graphql"
     if (store === "amazon") return Model.SEARCH_URLS.amazon
-    return "https://www.gog.com/giveaway/api/get"
+    return Model.gogPageUrl()
+  }
+
+  function fetchArgsGog(url) {
+    return curlArgs(url, ["-H", "Accept: application/json"])
   }
 
   function fetchArgsMobile(platform) {
-    var deadlineSeconds = Math.ceil(fetchDeadlineMs / 1000)
-    return [
-      "curl", "-sS", "--max-time", String(deadlineSeconds),
-      "--max-filesize", String(Model.MAX_BYTES),
-      "-A", Model.USER_AGENT,
-      "-H", "Accept: application/json",
-      "--write-out", "\n%{http_code}",
-      Model.epicMobileUrl(platform, country)
-    ]
+    return curlArgs(Model.epicMobileUrl(platform, country), ["-H", "Accept: application/json"])
   }
 
-  // Unified completion handler for Steam, Epic PC, GOG, and Amazon fetches.
+  // Unified completion handler for Steam, Epic PC, and Amazon fetches.
   // Called only after CommandRunner confirms both process exit and full stdout.
   function handleFetchFinished(store, exitCode, output) {
+    function failFetch(message, retryable) {
+      if (store === "epic") failEpicPart("pc")
+      else fail(store, message, retryable)
+    }
     var action = Model.httpResultAction(store, exitCode, output)
     if (!action.ok) {
-      if (store === "epic") {
-        failEpicPart("pc")
-        return
-      }
-      fail(store, action.error, action.retryable)
+      failFetch(action.error, action.retryable)
       return
     }
-    if (action.empty) {
-      succeed(store, [])
-      return
-    }
-
     var parsed
     try {
       parsed = Model.parseStore(store, action.body)
     } catch (e) {
-      if (store === "epic") {
-        failEpicPart("pc")
-        return
-      }
-      fail(store, "Store returned an unexpected response", true)
+      failFetch("Store returned an unexpected response", true)
       return
     }
     if (!parsed.ok) {
-      if (store === "epic") {
-        failEpicPart("pc")
-        return
-      }
-      fail(store, "Store returned an unexpected response", true)
+      failFetch("Store returned an unexpected response", true)
       return
     }
-    if (store === "epic") {
-      finishEpicPart("pc", parsed.games, parsed.upcoming || [])
-      return
-    }
-    succeed(store, parsed.games)
+    if (store === "epic") finishEpicPart("pc", parsed.games, parsed.upcoming || [])
+    else succeed(store, parsed.games)
   }
 
   function handleEpicMobileFinished(platform, exitCode, output) {
@@ -966,8 +1013,6 @@ Panel {
     finishEpicPart(platform, parsed.games)
   }
 
-  // Send desktop notifications for a store, bundling when the batch exceeds
-  // maxStoreNotifications.
   function dispatchAlerts(store, alerts, makeArgs) {
     if (!alerts || alerts.length === 0) return
     if (maxStoreNotifications >= 1 && alerts.length > maxStoreNotifications) {
@@ -981,8 +1026,8 @@ Panel {
     }
   }
 
-  // `recordBaseline` is false for a partial Epic result: the missing feed must
-  // keep its recorded ids, or every game it had would look new when it returns.
+  // `recordBaseline` is false for partial Epic or GOG results: the failed part
+  // must keep its recorded ids so its games are not re-announced when it returns.
   function succeed(store, games, recordBaseline, upcoming) {
     var now = Date.now()
     var fields = {
@@ -1009,18 +1054,9 @@ Panel {
     seenState = transition.state
     persistSeen()
 
-    var alerts = transition.alerts
-    if (store === "epic" && epicHideAddOns && alerts.length > 0) {
-      var addOnIds = {}
-      for (var i = 0; i < games.length; i++) {
-        if (games[i] && games[i].isAddOn === true) addOnIds[games[i].id] = true
-      }
-      var kept = []
-      for (var j = 0; j < alerts.length; j++) {
-        if (!addOnIds[alerts[j].id]) kept.push(alerts[j])
-      }
-      alerts = kept
-    }
+    var alerts = store === "epic"
+      ? Model.filterEpicAddOns(transition.alerts, epicHideAddOns)
+      : transition.alerts
     dispatchAlerts(store, alerts, Model.notificationArgs)
 
     lastSuccessAt = now
@@ -1074,7 +1110,7 @@ Panel {
     if (!seenLoaded || !endingSoonNotify) return
     var now = Date.now()
     var res = Model.endingSoonReminders(
-      seenState, enabledBuckets(), storesOn, notifyOn, endingSoonNotify, now)
+      seenState, activeBuckets, storesOn, notifyOn, endingSoonNotify, now)
     if (!res.changed) return
     seenState = res.state
     persistSeen()
@@ -1151,7 +1187,6 @@ Panel {
     var next = at < 0 ? (step > 0 ? 0 : allowed.length - 1) : at + step
     next = Math.max(0, Math.min(allowed.length - 1, next))
     setCursor(next)
-    targetStore = visibleGames[allowed[next]].store
   }
 
   function selectedGame() {
@@ -1183,7 +1218,6 @@ Panel {
 
   function openGame(row) {
     if (!row || row.kind !== "game") return
-    targetStore = row.store
     markSeen(row.store, row.game.id)
     var url = launchUrlFor(row.store, row.game)
     Qt.openUrlExternally(url)
@@ -1198,7 +1232,6 @@ Panel {
     close()
   }
 
-  // Open a game from its store and id, for a notification action.
   function openGameById(store, id) {
     if (Model.STORES.indexOf(store) < 0) return
     var clean = Model.scrubId(id)
@@ -1218,7 +1251,6 @@ Panel {
     openGame(selectedGame())
   }
 
-  // Read-only JSON export for IPC scripting (omarchy-shell ... list).
   function exportListJson() {
     var stores = {}
     for (var i = 0; i < Model.STORES.length; i++) {
@@ -1316,8 +1348,6 @@ Panel {
     }
   }
 
-  // One synchronized runner per store, so a slow store cannot hold up the
-  // others and stdout is guaranteed flushed before parsing runs.
   CommandRunner {
     id: steamProc
     onFinished: function(exitCode, output) { root.handleFetchFinished("steam", exitCode, output) }
@@ -1340,7 +1370,12 @@ Panel {
 
   CommandRunner {
     id: gogProc
-    onFinished: function(exitCode, output) { root.handleFetchFinished("gog", exitCode, output) }
+    onFinished: function(exitCode, output) { root.handleGogPageFinished(exitCode, output) }
+  }
+
+  CommandRunner {
+    id: gogSectionProc
+    onFinished: function(exitCode, output) { root.handleGogSectionFinished(exitCode, output) }
   }
 
   CommandRunner {
@@ -1367,7 +1402,7 @@ Panel {
 
   Timer {
     id: persistDebounce
-    // Only a safety net now: the normal flush is on panel close.
+    // Safety-net flush; normal flush happens on panel close.
     interval: 5000
     repeat: false
     onTriggered: root.flushPersist()
@@ -1410,8 +1445,8 @@ Panel {
     text: Model.BAR_ICON
     dimmed: !root.hasGames || root.stale
     tooltipText: {
-      var title = Model.statusTitle(root.displayBuckets(), root.storesOn, root.anyBusy)
-      var detail = Model.tooltipDetail(root.displayBuckets(), root.storesOn)
+      var title = Model.statusTitle(root.activeBuckets, root.storesOn, root.anyBusy)
+      var detail = Model.tooltipDetail(root.activeBuckets, root.storesOn)
       return detail ? (title + "\n" + detail + "\n" + root.freshness)
                     : (title + "\n" + root.freshness)
     }
@@ -1488,7 +1523,7 @@ Panel {
       onCloseRequested: {
         // Esc backs out one level at a time rather than dumping the user
         // out of the panel from deep inside Settings.
-        if (root.showSettings) root.showSettings = false
+        if (root.showSettings) root.setShowSettings(false)
         else if (root.showShortcuts) root.showShortcuts = false
         else root.close()
       }
@@ -1496,8 +1531,7 @@ Panel {
       onTextKey: function(text) {
         var key = text.toLowerCase()
         if (key === ",") {
-          root.showSettings = !root.showSettings
-          Qt.callLater(function() { keyCatcher.forceActiveFocus() })
+          root.setShowSettings(!root.showSettings)
           return
         }
         if (root.showSettings) {
@@ -1516,10 +1550,7 @@ Panel {
         else if (key === "?") root.showShortcuts = !root.showShortcuts
       }
 
-      // The hero is pinned above the rows and stays put while they scroll.
-      // It used to be the ListView's header, which meant a wrapping subtitle
-      // could settle taller after the panel was sized and leave the list with a
-      // few pixels of permanent scroll range.
+      // Pinned above the scrolling list so the hero stays put.
       Column {
         id: pinned
         width: parent.width
@@ -1533,8 +1564,6 @@ Panel {
         height: hero.height + pinnedRule.height + Style.spacing.panelGap
                 + Style.space(8)
 
-        // The plugin's name, and underneath it how much is free and which
-        // stores that came from.
         Item {
           id: hero
           readonly property color tint: root.hasGames
@@ -1572,15 +1601,11 @@ Panel {
               elide: Text.ElideRight
             }
 
-            // Wraps rather than elides: the count sentence is a full clause.
-            // Standard case now — the caps voice moved to the title and
-            // store names. Contributing stores only, so the subtitle never
-            // names a section the list is not showing.
             Text {
               width: parent.width
               textFormat: Text.PlainText
               visible: text !== ""
-              text: Model.heroDetail(root.displayBuckets(), root.storesOn)
+              text: Model.heroDetail(root.activeBuckets, root.storesOn)
               color: Qt.darker(hero.tint, 1.4)
               font.family: root.fontFamily
               font.pixelSize: Style.font.caption
@@ -1598,12 +1623,8 @@ Panel {
         }
       }
 
-      // Only the rows scroll. The hero above stays put.
-      // A ListView rather than a Column of Repeater rows. A Repeater builds its
-      // items but never lays them out, so every row sat at y = 0 with the
-      // enclosing Column reporting an implicit height of zero: the panel rendered
-      // blank while the data underneath was correct. A ListView also gives
-      // positionViewAtIndex, which is what keeps the cursor visible.
+      // ListView lays out rows vertically and provides positionViewAtIndex for
+      // keyboard scrolling (unlike a Column of Repeaters).
       ListView {
         id: panelList
         visible: !root.showSettings
@@ -1679,57 +1700,21 @@ Panel {
                   ? checkingNote.implicitHeight + Style.spacing.sm
                   : titleRow.implicitHeight + Style.spacing.sm
 
-          // Store header: mark, name and flanking rules.
           Item {
             anchors.fill: parent
             visible: row.isHeader
 
-            MouseArea {
-              anchors.fill: parent
-              acceptedButtons: Qt.NoButton
-              hoverEnabled: true
-              onEntered: root.targetStore = row.modelData.store
-            }
-
-            Item {
+            StoreMark {
               id: headerMark
               anchors.left: parent.left
               anchors.leftMargin: Style.space(24)
               anchors.verticalCenter: parent.verticalCenter
-              width: root.markSize
-              height: root.markSize
-
-              Text {
-                anchors.centerIn: parent
-                visible: row.isHeader && row.modelData.store !== "epic"
-                textFormat: Text.PlainText
-                text: Model.STORE_GLYPHS[row.modelData.store] || ""
-                color: root.dim
-                font.family: root.fontFamily
-                font.pixelSize: root.markSize
-              }
-
-              Image {
-                id: epicLogo
-                anchors.fill: parent
-                // Only the Epic header loads the asset and allocates an
-                // offscreen layer; reused game rows must not trigger it.
-                source: row.isHeader && row.modelData.store === "epic"
-                  ? root.pluginFile("assets/epic.svg") : ""
-                fillMode: Image.PreserveAspectFit
-                sourceSize.width: Math.round(width * Screen.devicePixelRatio)
-                sourceSize.height: Math.round(height * Screen.devicePixelRatio)
-                visible: false
-                layer.enabled: row.isHeader && row.modelData.store === "epic"
-              }
-
-              MultiEffect {
-                anchors.fill: epicLogo
-                source: epicLogo
-                visible: row.isHeader && row.modelData.store === "epic"
-                colorization: 1.0
-                colorizationColor: root.dim
-              }
+              active: row.isHeader
+              store: row.modelData.store || ""
+              epicSource: root.pluginFile("assets/epic.svg")
+              color: root.dim
+              fontFamily: root.fontFamily
+              size: root.markSize
             }
 
             Text {
@@ -1767,7 +1752,6 @@ Panel {
             }
           }
 
-          // Store error message below the header.
           Text {
             id: storeError
             anchors.top: parent.top
@@ -1784,7 +1768,6 @@ Panel {
             font.pixelSize: Style.font.caption
           }
 
-          // A live game or upcoming Epic preview row.
           Rectangle {
             anchors.top: parent.top
             anchors.left: parent.left
@@ -1798,8 +1781,6 @@ Panel {
                           : "transparent")
               : "transparent"
 
-            // Left gutter marker: unseen coin, ending-soon hourglass, or
-            // muted clock glyph for upcoming Epic rows.
             Text {
               id: gameMark
               width: root.markSize
@@ -1830,7 +1811,6 @@ Panel {
               }
             }
 
-            // Right-aligned subtle countdown ("3d", "6h", "Ended", or "in 3d").
             Text {
               id: timeLabel
               anchors.right: parent.right
@@ -1844,8 +1824,6 @@ Panel {
               font.pixelSize: Style.font.caption
             }
 
-            // Title plus optional inline badges (DLC, Amazon redemption
-            // storefront, or Epic mobile platform glyph).
             Row {
               id: titleRow
               anchors.left: parent.left
@@ -1868,7 +1846,6 @@ Panel {
                 textFormat: Text.PlainText
                 text: (row.isGame || row.isUpcoming) && row.modelData.game
                   ? row.modelData.game.title : ""
-                // Unseen live games stand out; seen and upcoming rows stay muted.
                 color: row.unseen ? root.foreground : root.dim
                 font.family: root.fontFamily
                 font.pixelSize: Style.font.bodySmall
@@ -1934,14 +1911,12 @@ Panel {
               onEntered: {
                 if (!row.isGame || Date.now() < root.hoverSuppressUntil) return
                 root.pointerIndex = row.index
-                root.targetStore = row.modelData.store
               }
               onPositionChanged: function(mouse) {
                 if (!row.isGame || Date.now() < root.hoverSuppressUntil) return
                 if (!root.pointerMoved(mapToItem(null, mouse.x, mouse.y))) return
                 root.pointerIndex = row.index
                 root.cursorActive = false
-                root.targetStore = row.modelData.store
               }
               onExited: if (root.pointerIndex === row.index) root.pointerIndex = -1
               onClicked: {
@@ -1956,7 +1931,6 @@ Panel {
             }
           }
 
-          // Summary row when seen games are hidden.
           Text {
             id: hiddenNote
             anchors.left: parent.left
@@ -2024,7 +1998,6 @@ Panel {
         }
       }
 
-      // Extracted in-panel Settings view.
       SettingsPage {
         id: settingsView
         visible: root.showSettings
@@ -2036,63 +2009,11 @@ Panel {
         footerButtonHeight: refreshButton.implicitHeight
       }
 
-      // Scroll edge hints for the main store list.
-      Rectangle {
-        id: topFade
-        anchors.top: panelList.top
-        anchors.left: panelList.left
-        anchors.right: panelList.right
-        height: Style.space(30)
-        visible: !root.showSettings && panelList.interactive && !panelList.atYBeginning
-        gradient: Gradient {
-          GradientStop { position: 0.0; color: Commons.Color.popups.background }
-          GradientStop {
-            position: 1.0
-            color: Qt.rgba(Commons.Color.popups.background.r,
-                           Commons.Color.popups.background.g,
-                           Commons.Color.popups.background.b, 0)
-          }
-        }
-
-        Text {
-          anchors.horizontalCenter: parent.horizontalCenter
-          anchors.top: parent.top
-          anchors.topMargin: Style.space(2)
-          text: "\u{F077}"
-          textFormat: Text.PlainText
-          color: root.dim
-          font.family: root.fontFamily
-          font.pixelSize: Style.font.caption
-        }
-      }
-
-      Rectangle {
-        id: bottomFade
-        anchors.bottom: panelList.bottom
-        anchors.left: panelList.left
-        anchors.right: panelList.right
-        height: Style.space(30)
-        visible: !root.showSettings && panelList.interactive && !panelList.atYEnd
-        gradient: Gradient {
-          GradientStop {
-            position: 0.0
-            color: Qt.rgba(Commons.Color.popups.background.r,
-                           Commons.Color.popups.background.g,
-                           Commons.Color.popups.background.b, 0)
-          }
-          GradientStop { position: 1.0; color: Commons.Color.popups.background }
-        }
-
-        Text {
-          anchors.horizontalCenter: parent.horizontalCenter
-          anchors.bottom: parent.bottom
-          anchors.bottomMargin: Style.space(2)
-          text: "\u{F078}"
-          textFormat: Text.PlainText
-          color: root.dim
-          font.family: root.fontFamily
-          font.pixelSize: Style.font.caption
-        }
+      ScrollEdgeFades {
+        flickable: panelList
+        active: !root.showSettings
+        dim: root.dim
+        fontFamily: root.fontFamily
       }
 
       // --- Pinned footer -----------------------------------------------
@@ -2120,7 +2041,7 @@ Panel {
             anchors.fill: parent
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
-            onClicked: root.showSettings = true
+            onClicked: root.setShowSettings(true)
           }
         }
 
@@ -2180,7 +2101,7 @@ Panel {
                 anchors.fill: parent
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
-                onClicked: root.showSettings = true
+                onClicked: root.setShowSettings(true)
               }
             }
 
@@ -2199,84 +2120,64 @@ Panel {
             }
           }
 
-          Button {
-            id: refreshButton
-            anchors.left: parent.left
+          component FooterButton: Button {
             anchors.verticalCenter: parent.verticalCenter
-            text: "\u{F021}"
             bordered: true
             foreground: root.footerInk
             accent: Commons.Color.accent
             fontFamily: root.fontFamily
+          }
+
+          FooterButton {
+            id: refreshButton
+            anchors.left: parent.left
+            text: "\u{F021}"
             tooltipText: "Refresh now"
             onClicked: root.refresh()
           }
 
-          Button {
+          FooterButton {
             id: seenButton
             anchors.left: refreshButton.right
             anchors.leftMargin: Style.spacing.xs
-            anchors.verticalCenter: parent.verticalCenter
             width: refreshButton.implicitWidth
             height: refreshButton.implicitHeight
             text: root.hideSeen ? "\u{F070}" : "\u{F06E}"
-            bordered: true
             foreground: root.hideSeen ? root.footerInk
                                       : Qt.darker(root.footerInk, 1.35)
-            accent: Commons.Color.accent
-            fontFamily: root.fontFamily
             tooltipText: root.hideSeen ? "Show seen games" : "Hide seen games"
             onClicked: root.toggleHideSeen()
           }
 
-          // Mark all visible games as seen; appears only when unseen games exist.
-          Button {
+          FooterButton {
             id: markAllButton
             visible: root.hasUnseen
             anchors.left: seenButton.right
             anchors.leftMargin: Style.spacing.xs
-            anchors.verticalCenter: parent.verticalCenter
             width: refreshButton.implicitWidth
             height: refreshButton.implicitHeight
             text: "\u{F00C}"
-            bordered: true
-            foreground: root.footerInk
-            accent: Commons.Color.accent
-            fontFamily: root.fontFamily
             tooltipText: "Mark all as seen (Shift+S)"
             onClicked: root.markAllSeen()
           }
 
-          Button {
+          FooterButton {
             id: gearButton
             anchors.right: helpButton.left
             anchors.rightMargin: Style.spacing.xs
-            anchors.verticalCenter: parent.verticalCenter
             width: refreshButton.implicitWidth
             height: refreshButton.implicitHeight
             text: "\u{F013}"
-            bordered: true
-            foreground: root.footerInk
-            accent: Commons.Color.accent
-            fontFamily: root.fontFamily
             tooltipText: "Settings"
-            onClicked: {
-              root.showSettings = !root.showSettings
-              Qt.callLater(function() { keyCatcher.forceActiveFocus() })
-            }
+            onClicked: root.setShowSettings(!root.showSettings)
           }
 
-          Button {
+          FooterButton {
             id: helpButton
             anchors.right: parent.right
-            anchors.verticalCenter: parent.verticalCenter
             width: refreshButton.implicitWidth
             height: refreshButton.implicitHeight
             text: "?"
-            bordered: true
-            foreground: root.footerInk
-            accent: Commons.Color.accent
-            fontFamily: root.fontFamily
             tooltipText: "Shortcuts"
             onClicked: root.showShortcuts = !root.showShortcuts
           }
@@ -2291,7 +2192,6 @@ Panel {
     } else {
       cursorActive = false
       pointerIndex = -1
-      targetStore = ""
       showShortcuts = false
       showSettings = false
       nowMs = Date.now()

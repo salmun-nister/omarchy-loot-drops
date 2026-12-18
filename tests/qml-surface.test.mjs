@@ -31,6 +31,8 @@ test('the runtime payload is scanned, including the extracted components', () =>
   assert.ok(qml.includes('EntryField.qml'), `runtime QML not found: ${qml}`);
   assert.ok(qml.includes('CommandRunner.qml'), `runtime QML not found: ${qml}`);
   assert.ok(qml.includes('SettingsPage.qml'), `runtime QML not found: ${qml}`);
+  assert.ok(qml.includes('ScrollEdgeFades.qml'), `runtime QML not found: ${qml}`);
+  assert.ok(qml.includes('StoreMark.qml'), `runtime QML not found: ${qml}`);
 });
 
 test('no runtime QML instantiates a Qt editable text input', () => {
@@ -111,8 +113,10 @@ test('losing the focus does not take the keyboard back from the field', () => {
 
 test('the country field takes exactly two letters', () => {
   const settings = read('SettingsPage.qml');
-  const block = /id:\s*countryField[\s\S]*?\n      \}/.exec(settings);
-  assert.ok(block, 'the country field was not found');
+  const open = /^([ \t]*)EntryField\s*\{\s*\n\s*id:\s*countryField\b/m.exec(settings);
+  assert.ok(open, 'the country field was not found');
+  const block = new RegExp(`id:\\s*countryField[\\s\\S]*?\\n${open[1]}\\}`).exec(settings);
+  assert.ok(block, 'the country field closing brace was not found');
   const source = block[0];
   assert.match(source, /maximumLength:\s*2/,
     'ISO 3166-1 alpha-2 is two letters');
@@ -123,8 +127,8 @@ test('the country field takes exactly two letters', () => {
 
 test('a paste only lands when the read finished normally', () => {
   const source = read('EntryField.qml');
-  assert.match(source, /onExited: function\(exitCode/,
-    'the exit handler must see the status of the read');
+  assert.match(source, /onFinished: function\(exitCode/,
+    'the completion handler must see the status of the read');
   assert.match(source, /Edit\.pasteOutcome\(exitCode/,
     'the decision belongs to the helper the unit tests drive');
   assert.ok(!/if \(root\.activeFocus\) root\.pasteText\(pasteOutput\.text\)/.test(source),

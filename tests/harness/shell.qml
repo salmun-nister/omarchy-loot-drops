@@ -212,8 +212,6 @@ ShellRoot {
           laidOut: widget.rowsLaidOut(),
           metrics: widget.listMetrics(),
           panelOpened: widget.opened,
-          probe: widget.rowProbe,
-          column: widget.columnProbe,
           paste: root.pasteReport
         }))
         console.log("HARNESS state " + JSON.stringify({

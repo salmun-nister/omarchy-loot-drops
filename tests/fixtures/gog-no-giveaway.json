@@ -1,0 +1,30 @@
+{
+  "config": {
+    "type": "landing_page",
+    "pageId": "601d37e7-2381-4b4e-a042-a662eb52a706",
+    "pageUrl": "/"
+  },
+  "sections": [
+    {
+      "sectionId": "530a9d97-d94f-48a8-891c-f69524d9c543",
+      "sectionType": "TAKEOVER_SECTION",
+      "isPersonalized": false,
+      "hideOnLoad": false,
+      "visibilityControl": "ALL"
+    },
+    {
+      "sectionId": "4d169cb5-29df-42fb-b172-cb29c31682bb",
+      "sectionType": "GOG_DROPS_SECTION",
+      "isPersonalized": false,
+      "hideOnLoad": false,
+      "visibilityControl": "ALL"
+    },
+    {
+      "sectionId": "470fd163-e983-4303-9e76-22f81ec8b9e1",
+      "sectionType": "PRODUCTS_SECTION",
+      "isPersonalized": false,
+      "hideOnLoad": false,
+      "visibilityControl": "ALL"
+    }
+  ]
+}

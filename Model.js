@@ -15,17 +15,16 @@ var STORE_LABELS = {
   "amazon": "Amazon Luna"
 }
 
-// Store marks beside each header. Steam, GOG and Amazon use the real logos from
-// the Material Design and Font Awesome sets in Nerd Fonts 3.5.1 (U+F04D3,
-// U+F0BA1 and U+F270; GOG's codepoint moves between releases, so the version
-// matters). Nerd Fonts ships no Epic mark at all, so the widget draws Epic from
-// a bundled monochrome logo (assets/epic.svg) colorized to the theme.
 // The IpcHandler target the bar widget registers and the notification's click
 // action addresses. Both sides read it from here so they cannot drift apart:
 // a notification that calls a target the widget no longer publishes would
 // silently do nothing.
 var IPC_TARGET = "salmun-nister.loot-drops"
 
+// Store marks beside each header. Steam, GOG and Amazon use logos from Nerd
+// Fonts 3.5.1 (U+F04D3, U+F0BA1, U+F270; GOG's codepoint moves between
+// releases, so the version matters). Epic has no Nerd Font mark and uses
+// assets/epic.svg colorized to the theme.
 var STORE_GLYPHS = {
   "steam": "\u{F04D3}",
   "gog": "\u{F0BA1}",
@@ -53,15 +52,10 @@ function platformGlyph(platform) {
 // keeps the glyph off a following comma in a bundled list, and is invisible
 // when the label is the whole subtitle of a single-game card.
 function gameDisplayTitle(game) {
-  var title = modeTitle(game)
+  var title = game ? scrubTitle(game.title) : ""
   var platform = game && (game.platform || "")
   if (PLATFORMS.indexOf(platform) < 0) return title
   return title + " \u00B7 " + platformGlyph(platform) + " "
-}
-
-function modeTitle(game) {
-  if (!game) return ""
-  return scrubTitle(game.title)
 }
 
 // The mobile discover feed lives on a different host than the web store.
@@ -92,9 +86,25 @@ function epicMobileUrl(platform, country) {
     + "&start=0&store=EGS"
 }
 
-// Short forms, used only by the panel's subtitle. That line is uppercased and
-// letter-spaced, so "Epic Games" makes it long enough to wrap; the headers and
-// the notification headline keep the full names.
+// GOG's public giveaway banner lives in the storefront sections feed rather
+// than on www.gog.com. Clickable links still point at www.gog.com and pass the
+// same allowlist; this host is only the fetch transport.
+var GOG_SECTIONS_HOST = "sections.gog.com"
+var GOG_MAX_SECTIONS = 3
+var GOG_SECTION_ID_RE = /^[A-Za-z0-9-]{1,64}$/
+
+function gogPageUrl() {
+  return "https://" + GOG_SECTIONS_HOST + "/v1/pages/2f?locale=en-US"
+}
+
+function gogSectionUrl(sectionId) {
+  var id = String(sectionId == null ? "" : sectionId).trim()
+  if (!GOG_SECTION_ID_RE.test(id)) return ""
+  return "https://" + GOG_SECTIONS_HOST + "/v1/pages/2f/sections/" + id + "?locale=en-US"
+}
+
+// Short store names for compact summaries (panel subtitle, bar tooltip, and
+// footer disabled-stores line); headers and notifications use STORE_LABELS.
 var STORE_SHORT = {
   "steam": "Steam",
   "epic": "Epic",
@@ -115,30 +125,18 @@ var HOSTS = {
 var SEARCH_URLS = {
   "steam": "https://store.steampowered.com/search/?maxprice=free&specials=1",
   "epic": "https://store.epicgames.com/free-games",
-  "gog": "https://www.gog.com/giveaways",
+  "gog": "https://www.gog.com/#giveaway",
   "amazon": "https://luna.amazon.com/claims/home"
 }
 
-// U+F0726, the Material Design treasure chest in the Nerd Font. Deliberately
-// not U+26A1: that codepoint has Emoji_Presentation=Yes, so Qt hands it to
-// the colour emoji font and it paints its own colour in every theme,
-// ignoring the palette. A private-use codepoint has no emoji presentation,
-// so this one renders monochrome and takes the colour it is given, like
-// every bar icon.
+// Private-use Nerd Fonts 3.5.1 glyphs (unlike emoji-presentation codepoints
+// such as U+26A1, private-use glyphs render monochrome and follow the theme).
+// BAR_ICON: Material Design treasure chest (U+F0726).
+// NEW_GAME_GLYPH: Font Awesome coins (U+EDE8; moved from U+F51E after 3.0).
+// HOURGLASS_GLYPH: Font Awesome hourglass-end (U+F253) for ending-soon rows.
 var BAR_ICON = "󰜦"
-// U+EDE8, the Font Awesome coins glyph (a stack of coins) in Nerd Fonts 3.5.1.
-// Private use like BAR_ICON, so it paints monochrome and takes the theme colour.
-// Marks a game the panel has not acknowledged yet. Note the codepoint moved
-// between Nerd Fonts releases: F51E, the Font Awesome coins position in 3.0,
-// is oct-stack in 3.5.1, so the version matters here as it does for the GOG mark.
 var NEW_GAME_GLYPH = "\u{EDE8}"
-// U+F253, the Font Awesome "hourglass-end" (sand almost run out) in Nerd Fonts
-// 3.5.1. Private use like the other marks, so it paints monochrome and takes the
-// colour it is given. It stands in for the coin when a giveaway is ending soon.
 var HOURGLASS_GLYPH = "\u{F253}"
-// How close to a giveaway's end counts as "ending soon". A date already past
-// still counts (see endingSoon), so the mark survives until a refresh drops the
-// game or moves its end date back out of the window.
 var ENDING_SOON_MS = 24 * 60 * 60 * 1000
 var MAX_BYTES = 4000000
 var MAX_GAMES = 40
@@ -267,10 +265,8 @@ function safeUrl(store, value) {
   return url
 }
 
-// The page to open when a row's own link is unusable, or when right-clicking
-// the bar mark with no particular store in mind. Falls back to the first
-// enabled store rather than to nothing, so it always returns a real URL for a
-// store this plugin knows about.
+// Fallback store page when a row's own link is unusable. Falls back to the
+// first enabled store when `store` is empty or unknown.
 function searchUrl(store, firstEnabled) {
   var target = HOSTS[store] ? store : (HOSTS[firstEnabled] ? firstEnabled : "")
   return target ? SEARCH_URLS[target] : ""
@@ -286,9 +282,8 @@ function steamClientUrl(game) {
 
 // Classify a completed fetch command's exit status and stdout before parsing.
 // Separating process exit codes from HTTP status codes prevents network
-// failures, HTTP 5xx, or missing Chromium (exit 127) from being misreported as
-// "Store returned an unexpected response", and lets GOG's healthy 404 pass
-// without touching curl's exit code.
+// failures, HTTP 4xx/5xx, or missing Chromium (exit 127) from being misreported
+// as "Store returned an unexpected response".
 function httpResultAction(store, exitCode, raw) {
   var label = STORE_LABELS[store] || store
   if (store === "amazon" && exitCode === 127) {
@@ -319,9 +314,6 @@ function httpResultAction(store, exitCode, raw) {
   }
   var code = text.slice(split + 1).trim()
   var body = text.slice(0, split)
-  if (code === "404" && store === "gog") {
-    return { ok: true, empty: true, body: "", error: "", retryable: false }
-  }
   if (!/^2\d\d$/.test(code)) {
     return {
       ok: false,
@@ -411,18 +403,15 @@ function normalizeMaxStoreNotifications(value) {
   return Math.min(n, NOTIFY_BUNDLE_MAX)
 }
 
-// When data counts as stale, given the refresh interval it is on.
 function staleAfterMs(refreshMinutes) {
   var minutes = normalizeRefreshMinutes(refreshMinutes)
   return Math.round(minutes * STALE_MULTIPLIER * 60 * 1000)
 }
 
 // Whether a giveaway's end is within ENDING_SOON_MS, or already past. A past end
-// date deliberately still counts: the row is still listed, and the date may have
-// been extended or the store simply not re-fetched yet. The mark therefore needs
-// no memory of its own; it clears when a refresh drops the game or moves its end
-// date more than the window away. An absent or malformed date yields no mark, so
-// those rows read exactly as they did before.
+// date deliberately still counts while the row remains listed, so the mark needs
+// no state of its own and clears once a refresh drops or extends the offer. An
+// absent or malformed date yields no mark.
 function endingSoon(endsAt, nowMs) {
   var end = parseTime(endsAt)
   return end > 0 && end - Number(nowMs) <= ENDING_SOON_MS
@@ -561,7 +550,7 @@ function matchSteamTitle(text) {
 // same GraphQL request so announced next-week titles appear with zero extra
 // round trips or hosts.
 // priceRange must travel as a variable: its brackets are rejected inline.
-var EPIC_QUERY = "query freeGames($country: String, $locale: String, $priceRange: String){Catalog{searchStore(country:$country,locale:$locale,onSale:true,priceRange:$priceRange,count:40){elements{title id offerType productSlug urlSlug catalogNs{mappings(pageType:\"productHome\"){pageSlug pageType}} promotions{promotionalOffers{promotionalOffers{startDate endDate discountSetting{discountType discountPercentage}}} upcomingPromotionalOffers{promotionalOffers{startDate endDate discountSetting{discountType discountPercentage}}}}}} upcoming:searchStore(country:$country,locale:$locale,category:\"freegames\",count:20){elements{title id offerType productSlug urlSlug catalogNs{mappings(pageType:\"productHome\"){pageSlug pageType}} promotions{upcomingPromotionalOffers{promotionalOffers{startDate endDate discountSetting{discountType discountPercentage}}}}}}}}"
+var EPIC_QUERY = "query freeGames($country: String, $locale: String, $priceRange: String){Catalog{searchStore(country:$country,locale:$locale,onSale:true,priceRange:$priceRange,count:40){elements{title id offerType productSlug urlSlug catalogNs{mappings{pageSlug pageType}} promotions{promotionalOffers{promotionalOffers{startDate endDate discountSetting{discountType discountPercentage}}} upcomingPromotionalOffers{promotionalOffers{startDate endDate discountSetting{discountType discountPercentage}}}}}} upcoming:searchStore(country:$country,locale:$locale,category:\"freegames\",count:20){elements{title id offerType productSlug urlSlug catalogNs{mappings{pageSlug pageType}} promotions{upcomingPromotionalOffers{promotionalOffers{startDate endDate discountSetting{discountType discountPercentage}}}}}}}}"
 
 function epicQuery(country) {
   return JSON.stringify({
@@ -640,20 +629,7 @@ function filterEpicAddOns(games, hideAddOns) {
   return out
 }
 
-function epicGame(element, now) {
-  if (!element || typeof element !== "object") return null
-  var promotions = element.promotions
-  if (!promotions || typeof promotions !== "object") return null
-
-  var free = null
-  var current = promotions.promotionalOffers
-  if (Array.isArray(current)) {
-    for (var i = 0; i < current.length && !free; i++) {
-      free = liveFreeOffer(current[i], now)
-    }
-  }
-  if (!free) return null
-
+function buildEpicOffer(element, extra) {
   var title = scrubTitle(element.title)
   if (!title) return null
 
@@ -667,15 +643,32 @@ function epicGame(element, now) {
   // instead of opening a broken /p/ page.
   var path = element.offerType === "BUNDLE" ? "bundles" : "p"
   var url = slug ? safeUrl("epic", "https://" + HOSTS.epic + "/" + path + "/" + slug) : ""
-  return {
+  var offer = {
     store: "epic",
     id: id,
     title: title,
     url: url,
-    endsAt: free,
     offerType: scrubId(element.offerType) || "",
     isAddOn: epicIsAddOn(element.offerType)
   }
+  for (var k in extra) offer[k] = extra[k]
+  return offer
+}
+
+function epicGame(element, now) {
+  if (!element || typeof element !== "object") return null
+  var promotions = element.promotions
+  if (!promotions || typeof promotions !== "object") return null
+
+  var free = null
+  var current = promotions.promotionalOffers
+  if (Array.isArray(current)) {
+    for (var i = 0; i < current.length && !free; i++) {
+      free = liveFreeOffer(current[i], now)
+    }
+  }
+  if (!free) return null
+  return buildEpicOffer(element, { endsAt: free })
 }
 
 function epicUpcomingGame(element, now) {
@@ -691,36 +684,60 @@ function epicUpcomingGame(element, now) {
     }
   }
   if (!offer) return null
-
-  var title = scrubTitle(element.title)
-  if (!title) return null
-
-  var slug = epicSlug(element)
-  var id = scrubId(element.id) || scrubId(slug)
-  if (!id) return null
-
-  var path = element.offerType === "BUNDLE" ? "bundles" : "p"
-  var url = slug ? safeUrl("epic", "https://" + HOSTS.epic + "/" + path + "/" + slug) : ""
-  return {
-    store: "epic",
-    id: id,
-    title: title,
-    url: url,
+  return buildEpicOffer(element, {
     startsAt: offer.startDate,
     endsAt: offer.endDate,
-    upcoming: true,
-    offerType: scrubId(element.offerType) || "",
-    isAddOn: epicIsAddOn(element.offerType)
-  }
+    upcoming: true
+  })
+}
+
+// Epic maps every offer to the same product home page, so a pageSlug taken
+// from the mapping list is not necessarily the offer's own page: an add-on's
+// productHome is the base game, and the DLC lives in one of the offer pages.
+// Those pages share the product slug, so score the candidates against the
+// offer's urlSlug and keep the best one. A DLC page can append the product
+// prefix and a short hash ("<product>-<urlSlug>-9f2be9"), while an edition's
+// urlSlug can carry a store variant suffix ("...-deluxe-edition-y3").
+function epicPageMatchScore(page, urlSlug) {
+  if (!page || !urlSlug) return 0
+  if (page === urlSlug) return 3
+  var suffix = "-" + urlSlug
+  if (page.endsWith(suffix)) return 2
+  var stem = page.match(/^(.*)-[0-9a-f]{6}$/)
+  if (stem && stem[1].endsWith(suffix)) return 2
+  if (urlSlug.startsWith(page + "-")) return 1
+  return 0
 }
 
 function epicSlug(element) {
-  var mappings = element.catalogNs && element.catalogNs.mappings
-  if (Array.isArray(mappings) && mappings.length > 0) {
-    var page = scrubId(mappings[0] && mappings[0].pageSlug)
-    if (page) return page
-  }
   var urlSlug = scrubId(element.urlSlug)
+  var mappings = element.catalogNs && element.catalogNs.mappings
+  var home = ""
+  var offer = ""
+  var offerScore = 0
+
+  if (Array.isArray(mappings)) {
+    for (var i = 0; i < mappings.length; i++) {
+      var mapping = mappings[i]
+      if (!mapping || typeof mapping !== "object") continue
+      var page = scrubId(mapping.pageSlug)
+      if (!page) continue
+      var type = scrubId(mapping.pageType)
+      if (type === "productHome") {
+        if (!home) home = page
+        continue
+      }
+      if (type !== "offer" && type !== "bundle") continue
+      var score = epicPageMatchScore(page, urlSlug)
+      if (score > offerScore || (score === offerScore && score > 0 && page.length > offer.length)) {
+        offer = page
+        offerScore = score
+      }
+    }
+  }
+
+  if (offerScore > 0) return offer
+  if (home) return home
   if (urlSlug) return urlSlug
   // Epic frequently appends "/home" to productSlug (e.g. "celeste/home").
   var rawProduct = String(element.productSlug == null ? "" : element.productSlug).trim()
@@ -728,8 +745,6 @@ function epicSlug(element) {
   return scrubId(rawProduct)
 }
 
-// Returns the end timestamp of a zero-discount window that is still running,
-// or "" when the window is absent, already finished, or a paid promotion.
 function liveFreeOffer(group, now) {
   if (!group || typeof group !== "object") return ""
   var offers = group.promotionalOffers
@@ -862,11 +877,7 @@ function liveFreeMobileOffer(content, now) {
   return ""
 }
 
-// Merge PC and mobile Epic results into one list for the shared `epic`
-// baseline. Ids differ per platform (separate catalog items), so the same
-// game on Android and iOS intentionally yields two rows; only an exact id
-// repeat is deduped, which is the same game offered twice.
-function mergeEpicGames(lists) {
+function mergeStoreGames(store, lists) {
   var games = []
   var seen = {}
   var source = Array.isArray(lists) ? lists : [lists]
@@ -874,13 +885,21 @@ function mergeEpicGames(lists) {
     var list = Array.isArray(source[i]) ? source[i] : []
     for (var j = 0; j < list.length && games.length < MAX_GAMES; j++) {
       var game = list[j]
-      var id = game && game.store === "epic" ? scrubId(game.id) : ""
+      var id = game && game.store === store ? scrubId(game.id) : ""
       if (!id || seen[id]) continue
       seen[id] = true
       games.push(game)
     }
   }
   return games
+}
+
+// Merge PC and mobile Epic results into one list for the shared `epic`
+// baseline. Ids differ per platform (separate catalog items), so the same
+// game on Android and iOS intentionally yields two rows; only an exact id
+// repeat is deduped, which is the same game offered twice.
+function mergeEpicGames(lists) {
+  return mergeStoreGames("epic", lists)
 }
 
 // Decide the Epic bucket outcome once every expected part has answered. The
@@ -918,9 +937,47 @@ function epicAssemblyResult(parts) {
   return { games: games, upcoming: upcoming, mode: "ok", errorLabel: "" }
 }
 
-// GOG answers 404 with no giveaway running. That is a healthy empty store, so
-// it is reported as ok with no games rather than as an error.
-function parseGog(text) {
+// GOG's storefront homepage lists active giveaways as GIVEAWAY_SECTION entries
+// in sections.gog.com/v1/pages/2f. With no giveaway running, the page still
+// answers 200 with a sections array containing no GIVEAWAY_SECTION. We do not
+// filter on isPersonalized or visibilityControl so a section that still yields
+// a real signed-out product is never missed; patrons-only perks are skipped.
+function parseGogPage(text) {
+  var payload
+  try {
+    payload = JSON.parse(text)
+  } catch (e) {
+    return { ok: false, sectionIds: [], error: "invalid-response" }
+  }
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)
+      || !Array.isArray(payload.sections)) {
+    return { ok: false, sectionIds: [], error: "invalid-response" }
+  }
+
+  var sectionIds = []
+  var seen = {}
+  for (var i = 0; i < payload.sections.length && sectionIds.length < GOG_MAX_SECTIONS; i++) {
+    var section = payload.sections[i]
+    if (!section || typeof section !== "object") continue
+    if (section.sectionType !== "GIVEAWAY_SECTION") continue
+    if (section.isForPatronsOnly === true) continue
+    var id = String(section.sectionId == null ? "" : section.sectionId).trim()
+    if (!GOG_SECTION_ID_RE.test(id)) {
+      return { ok: false, sectionIds: [], error: "invalid-response" }
+    }
+    if (seen[id]) continue
+    seen[id] = true
+    sectionIds.push(id)
+  }
+  return { ok: true, sectionIds: sectionIds }
+}
+
+// Parse one GOG GIVEAWAY_SECTION detail response:
+// { properties: { endDate, startDate?, product: { id, title, slug, ... } } }.
+// Drops expired or not-yet-started windows at parse time. A section whose
+// signed-out response omits `product` returns ok with no games rather than
+// failing the store.
+function parseGog(text, nowMs) {
   var payload
   try {
     payload = JSON.parse(text)
@@ -930,33 +987,72 @@ function parseGog(text) {
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
     return { ok: false, games: [], error: "invalid-response" }
   }
+  var props = payload.properties
+  if (!props || typeof props !== "object" || Array.isArray(props)) {
+    return { ok: false, games: [], error: "invalid-response" }
+  }
+  if (props.product == null) {
+    return { ok: true, games: [] }
+  }
+  if (typeof props.product !== "object" || Array.isArray(props.product)) {
+    return { ok: false, games: [], error: "invalid-response" }
+  }
 
-  var raw = scrubId(payload.id) || scrubId(payload.gameId)
-  // A payload whose id will not survive scrubId is not a giveaway we can
-  // identify or link to, so it is malformed rather than merely empty.
+  var raw = scrubId(props.product.id)
+  // A product whose id will not survive scrubId is not a giveaway we can
+  // identify or track, so it is malformed rather than merely empty.
   if (!raw) return { ok: false, games: [], error: "invalid-response" }
-  var game = gogGame(payload, raw)
+  var now = nowMs == null ? Date.now() : Number(nowMs)
+  var game = gogGame(props, raw, now)
   return { ok: true, games: game ? [game] : [] }
 }
 
-function gogGame(payload, id) {
-  var title = scrubTitle(payload.title)
+function gogGame(props, id, now) {
+  var title = scrubTitle(props.product.title)
   if (!title) return null
 
-  // scrubId already refuses whitespace, punctuation and path traversal, so the
-  // slug that reaches the URL builder cannot carry them either. A game with no
-  // usable slug still lists, with an empty url so the panel falls back to the
-  // store search; this assignment used to be undeclared, so that path threw a
-  // ReferenceError instead of returning the row.
-  var slug = scrubId(payload.slug)
-  var url = slug ? safeUrl("gog", "https://" + HOSTS.gog + "/game/" + slug) : ""
+  var startMs = parseTime(props.startDate)
+  var endMs = parseTime(props.endDate)
+  if (endMs > 0 && endMs <= now) return null
+  if (startMs > 0 && startMs > now) return null
+  if (startMs > 0 && endMs > 0 && endMs <= startMs) return null
+
+  // GOG banner giveaways are claimed from the homepage banner (#giveaway),
+  // while the game's /game/<slug> page can still show a paid discount price.
+  // Leaving url empty routes every open/copy/IPC caller to SEARCH_URLS.gog
+  // (https://www.gog.com/#giveaway) without weakening safeUrl's fragment strip.
   return {
     store: "gog",
     id: id,
     title: title,
-    url: url,
-    endsAt: parseTime(payload.endDate) ? String(payload.endDate) : ""
+    url: "",
+    endsAt: endMs > 0 ? String(props.endDate) : ""
   }
+}
+
+function mergeGogGames(lists) {
+  return mergeStoreGames("gog", lists)
+}
+
+// Decide the GOG bucket outcome once every queued GIVEAWAY_SECTION detail
+// fetch has finished. Mirrors epicAssemblyResult so partial failures keep
+// what answered without moving the baseline.
+function gogAssemblyResult(state) {
+  if (!state || typeof state !== "object") return null
+  var games = mergeGogGames([state.games || []])
+  var httpFailed = Number(state.httpFailed) || 0
+  var parseFailed = Number(state.parseFailed) || 0
+  var failed = httpFailed + parseFailed
+  var errorLabel = httpFailed > 0
+    ? "Could not reach GOG"
+    : "Store returned an unexpected response"
+  if (failed > 0 && games.length > 0) {
+    return { games: games, mode: "partial", errorLabel: errorLabel }
+  }
+  if (failed > 0 && games.length === 0) {
+    return { games: [], mode: "fail", errorLabel: errorLabel }
+  }
+  return { games: games, mode: "ok", errorLabel: "" }
 }
 
 // Amazon Luna has no endpoint a script may read: the claims grid exists only
@@ -1035,10 +1131,32 @@ function amazonCard(card) {
 // Seen state
 // ---------------------------------------------------------------------------
 
+function emptyStoreSeen() {
+  return { ids: [], acknowledged: [], reminded: [], primed: false }
+}
+
+function scrubIdList(list, dedupe) {
+  var source = Array.isArray(list) ? list : []
+  var out = []
+  var seen = dedupe ? {} : null
+  for (var i = 0; i < source.length && out.length < MAX_SEEN_IDS; i++) {
+    var id = scrubId(source[i])
+    if (!id || (seen && seen[id])) continue
+    if (seen) seen[id] = true
+    out.push(id)
+  }
+  return out
+}
+
+function storeIdList(state, store, field) {
+  var bucket = state && state.stores ? state.stores[store] : null
+  return scrubIdList(bucket && typeof bucket === "object" ? bucket[field] : null, false)
+}
+
 function emptySeen() {
   var stores = {}
   for (var i = 0; i < STORES.length; i++) {
-    stores[STORES[i]] = { ids: [], acknowledged: [], reminded: [], primed: false }
+    stores[STORES[i]] = emptyStoreSeen()
   }
   return { primed: false, stores: stores }
 }
@@ -1048,27 +1166,11 @@ function emptySeen() {
 // announced already and still not been seen, and it is that which lights the
 // bar dot.
 function acknowledgedOf(state, store) {
-  var bucket = state && state.stores ? state.stores[store] : null
-  var list = bucket && Array.isArray(bucket.acknowledged) ? bucket.acknowledged : []
-  var out = []
-  for (var i = 0; i < list.length && out.length < MAX_SEEN_IDS; i++) {
-    var id = scrubId(list[i])
-    if (id) out.push(id)
-  }
-  return out
+  return storeIdList(state, store, "acknowledged")
 }
 
-// The ids of games for which an ending-soon reminder notification has already
-// been sent, per store, so each giveaway fires at most one reminder.
 function remindedOf(state, store) {
-  var bucket = state && state.stores ? state.stores[store] : null
-  var list = bucket && Array.isArray(bucket.reminded) ? bucket.reminded : []
-  var out = []
-  for (var i = 0; i < list.length && out.length < MAX_SEEN_IDS; i++) {
-    var id = scrubId(list[i])
-    if (id) out.push(id)
-  }
-  return out
+  return storeIdList(state, store, "reminded")
 }
 
 // Mark one game as looked at, so its per-row marker clears and the bar dot can
@@ -1086,18 +1188,10 @@ function acknowledgeGame(state, store, id) {
   if (acknowledged.indexOf(clean) >= 0) return next
   acknowledged.push(clean)
   while (acknowledged.length > MAX_SEEN_IDS) acknowledged.shift()
-  var previous = next.stores[store] || { ids: [], acknowledged: [], reminded: [], primed: false }
-  next.stores[store] = {
-    ids: previous.ids.slice(0, MAX_SEEN_IDS),
-    acknowledged: acknowledged,
-    reminded: previous.reminded.slice(0, MAX_SEEN_IDS),
-    primed: previous.primed === true
-  }
+  next.stores[store].acknowledged = acknowledged
   return next
 }
 
-// Mark every currently listed game across all stores in `perStore` as looked
-// at, preserving FIFO eviction order on each store's acknowledged list.
 function acknowledgeAll(state, perStore) {
   var next = { primed: true, stores: copyStores(state && state.stores) }
   for (var i = 0; i < STORES.length; i++) {
@@ -1118,20 +1212,11 @@ function acknowledgeAll(state, perStore) {
     }
     if (!changed) continue
     while (acknowledged.length > MAX_SEEN_IDS) acknowledged.shift()
-    var previous = next.stores[store] || { ids: [], acknowledged: [], reminded: [], primed: false }
-    next.stores[store] = {
-      ids: previous.ids.slice(0, MAX_SEEN_IDS),
-      acknowledged: acknowledged,
-      reminded: previous.reminded.slice(0, MAX_SEEN_IDS),
-      primed: previous.primed === true
-    }
+    next.stores[store].acknowledged = acknowledged
   }
   return next
 }
 
-// The inverse: drop one game from the acknowledged set so its marker and the
-// bar dot come back. Used by the s toggle. Forgetting a game that was not
-// acknowledged is a no-op.
 function forgetGame(state, store, id) {
   var next = { primed: true, stores: copyStores(state && state.stores) }
   if (STORES.indexOf(store) < 0) return next
@@ -1141,13 +1226,7 @@ function forgetGame(state, store, id) {
   var at = acknowledged.indexOf(clean)
   if (at < 0) return next
   acknowledged.splice(at, 1)
-  var previous = next.stores[store] || { ids: [], acknowledged: [], reminded: [], primed: false }
-  next.stores[store] = {
-    ids: previous.ids.slice(0, MAX_SEEN_IDS),
-    acknowledged: acknowledged,
-    reminded: previous.reminded.slice(0, MAX_SEEN_IDS),
-    primed: previous.primed === true
-  }
+  next.stores[store].acknowledged = acknowledged
   return next
 }
 
@@ -1228,43 +1307,15 @@ function parseSeen(raw) {
   for (var i = 0; i < STORES.length; i++) {
     var store = STORES[i]
     var bucket = data.stores && data.stores[store]
-    var ids = []
-    var seen = {}
-    var list = bucket && typeof bucket === "object" && Array.isArray(bucket.ids)
-      ? bucket.ids : []
-    for (var j = 0; j < list.length && ids.length < MAX_SEEN_IDS; j++) {
-      var id = scrubId(list[j])
-      if (!id || seen[id]) continue
-      seen[id] = true
-      ids.push(id)
-    }
-    var acknowledged = []
-    var ackedSeen = {}
-    var ackedList = bucket && Array.isArray(bucket.acknowledged)
-      ? bucket.acknowledged : []
-    for (var a = 0; a < ackedList.length && acknowledged.length < MAX_SEEN_IDS; a++) {
-      var acked = scrubId(ackedList[a])
-      if (!acked || ackedSeen[acked]) continue
-      ackedSeen[acked] = true
-      acknowledged.push(acked)
-    }
-    var reminded = []
-    var remindedSeen = {}
-    var remindedList = bucket && Array.isArray(bucket.reminded)
-      ? bucket.reminded : []
-    for (var r = 0; r < remindedList.length && reminded.length < MAX_SEEN_IDS; r++) {
-      var rem = scrubId(remindedList[r])
-      if (!rem || remindedSeen[rem]) continue
-      remindedSeen[rem] = true
-      reminded.push(rem)
-    }
+    var valid = bucket && typeof bucket === "object"
+    var ids = scrubIdList(valid ? bucket.ids : null, true)
     // A store with recorded ids has necessarily been fetched before, so its
     // primed flag is derived rather than trusted from the file.
     stores[store] = {
       ids: ids,
-      acknowledged: acknowledged,
-      reminded: reminded,
-      primed: !!(bucket && bucket.primed === true) || ids.length > 0
+      acknowledged: scrubIdList(valid ? bucket.acknowledged : null, true),
+      reminded: scrubIdList(valid ? bucket.reminded : null, true),
+      primed: !!(valid && bucket.primed === true) || ids.length > 0
     }
   }
   return { primed: data.primed === true, stores: stores }
@@ -1275,35 +1326,16 @@ function serializeSeen(state) {
   for (var i = 0; i < STORES.length; i++) {
     var store = STORES[i]
     var bucket = state && state.stores ? state.stores[store] : null
-    var ids = []
-    var source = bucket && typeof bucket === "object" && Array.isArray(bucket.ids)
-      ? bucket.ids : []
-    for (var j = 0; j < source.length && ids.length < MAX_SEEN_IDS; j++) {
-      var id = scrubId(source[j])
-      if (id) ids.push(id)
-    }
+    var valid = bucket && typeof bucket === "object"
+    var ids = scrubIdList(valid ? bucket.ids : null, false)
     ids.sort()
     // acknowledged and reminded are FIFO queues evicted from the front at
     // MAX_SEEN_IDS, so their insertion order must be preserved verbatim.
-    var acknowledged = []
-    var ackedSource = bucket && typeof bucket === "object"
-      && Array.isArray(bucket.acknowledged) ? bucket.acknowledged : []
-    for (var a = 0; a < ackedSource.length && acknowledged.length < MAX_SEEN_IDS; a++) {
-      var acked = scrubId(ackedSource[a])
-      if (acked) acknowledged.push(acked)
-    }
-    var reminded = []
-    var remindedSource = bucket && typeof bucket === "object"
-      && Array.isArray(bucket.reminded) ? bucket.reminded : []
-    for (var r = 0; r < remindedSource.length && reminded.length < MAX_SEEN_IDS; r++) {
-      var rem = scrubId(remindedSource[r])
-      if (rem) reminded.push(rem)
-    }
     stores[store] = {
       ids: ids,
-      acknowledged: acknowledged,
-      reminded: reminded,
-      primed: !!(bucket && bucket.primed === true)
+      acknowledged: scrubIdList(valid ? bucket.acknowledged : null, false),
+      reminded: scrubIdList(valid ? bucket.reminded : null, false),
+      primed: !!(valid && bucket.primed === true)
     }
   }
   return JSON.stringify({ primed: !!(state && state.primed), stores: stores })
@@ -1312,7 +1344,7 @@ function serializeSeen(state) {
 // diffStore compares one store's current games against its recorded baseline
 // and returns the next state plus the games worth alerting on.
 //
-// Three silencing rules, all per store so toggling one never disturbs another:
+// Four silencing rules, all per store so toggling one never disturbs another:
 //   * a store with no baseline records its first snapshot without alerting;
 //   * a store that is switched off keeps its baseline and drops its priming, so
 //     switching it back on re-records silently instead of announcing everything
@@ -1324,7 +1356,7 @@ function serializeSeen(state) {
 function diffStore(state, store, games, storeEnabled, notifyEnabled) {
   var current = state && typeof state === "object" && state.stores
     ? state : emptySeen()
-  var previous = current.stores[store] || { ids: [], acknowledged: [], reminded: [], primed: false }
+  var previous = current.stores[store] || emptyStoreSeen()
 
   var known = {}
   for (var k = 0; k < previous.ids.length; k++) known[previous.ids[k]] = true
@@ -1349,7 +1381,8 @@ function diffStore(state, store, games, storeEnabled, notifyEnabled) {
           id: game.id,
           title: scrubTitle(game.title),
           platform: PLATFORMS.indexOf(game.platform) >= 0 ? game.platform : "",
-          url: safeUrl(store, game.url)
+          url: safeUrl(store, game.url),
+          isAddOn: game.isAddOn === true
         })
       }
     }
@@ -1467,9 +1500,7 @@ function copyStores(stores) {
     var bucket = stores && stores[store]
     out[store] = {
       ids: bucket && Array.isArray(bucket.ids) ? bucket.ids.slice(0, MAX_SEEN_IDS) : [],
-      // Carried through every rebuild. Leaving it out here silently cleared the
-      // record of what the user had looked at on the next refresh, which lit the
-      // bar dot for games they had already seen.
+      // Carried through every rebuild so refreshes never clear seen markers.
       acknowledged: bucket && Array.isArray(bucket.acknowledged)
         ? bucket.acknowledged.slice(0, MAX_SEEN_IDS) : [],
       reminded: bucket && Array.isArray(bucket.reminded)
@@ -1487,20 +1518,16 @@ function copyStores(stores) {
 // The headline sits in omarchy-notification-send's option position, which is
 // parsed before the positional is captured, so a title that is exactly a known
 // flag would be eaten as one. Leading dashes never survive into that slot.
-function notificationArgs(store, alerts) {
+//
+// A single game and a bundled batch use the same card shape: the title names
+// the store, and the subtitle carries the game name (plus platform glyph for
+// mobile). The title stays store-derived, so a hostile game title never
+// occupies the option position.
+function buildNotificationArgs(store, alerts, headline, singleBody) {
   if (!alerts || alerts.length === 0) return null
-  var label = STORE_LABELS[store] || "a store"
-
-  // A single game and a bundled batch use the same card shape: the title names
-  // the store, and the subtitle carries the game name. For a mobile game that
-  // subtitle includes its platform glyph, so the glyph never collides with the
-  // headline's words. The title stays store-derived, so a hostile game title
-  // never occupies the option position.
-  var headline
   var body
   if (alerts.length === 1) {
-    headline = "Loot Drop from " + label
-    body = gameDisplayTitle(alerts[0])
+    body = singleBody
   } else {
     var list = alerts.slice(0, 4)
     var names = []
@@ -1510,7 +1537,6 @@ function notificationArgs(store, alerts) {
     var extra = alerts.length - names.length
     body = names.join(", ")
     if (extra > 0) body += " and " + extra + " more"
-    headline = "Loot Drop from " + label
   }
 
   var argv = [
@@ -1519,12 +1545,10 @@ function notificationArgs(store, alerts) {
     "-g", BAR_ICON,
     "-u", "normal",
     "-t", "12000",
-    String(headline).replace(/^-+/, "").trim() || ("Loot Drop from " + label),
+    String(headline).replace(/^-+/, "").trim() || headline,
     body,
-    // The first action is also the card click, so "View All" stays first and
-    // clicking a card still opens the panel. Short enough for the action
-    // row; "Launch Loot Drops" ellipsed there. -q keeps a restarting shell
-    // from writing to stderr.
+    // The first action is also the card click, so "View All" stays first.
+    // -q keeps a restarting shell from writing to stderr.
     "--action", "View All", "omarchy-shell", "-q", IPC_TARGET, "open"
   ]
 
@@ -1549,51 +1573,21 @@ function notificationArgs(store, alerts) {
   return argv
 }
 
+function notificationArgs(store, alerts) {
+  if (!alerts || alerts.length === 0) return null
+  var label = STORE_LABELS[store] || "a store"
+  return buildNotificationArgs(
+    store, alerts, "Loot Drop from " + label, gameDisplayTitle(alerts[0]))
+}
+
 function endingSoonNotificationArgs(store, alerts, nowMs) {
   if (!alerts || alerts.length === 0) return null
   var label = STORE_LABELS[store] || "a store"
-  var headline = "Ending Soon on " + label
-  var body
-  if (alerts.length === 1) {
-    body = gameDisplayTitle(alerts[0])
-    if (alerts[0].endsAt && isFinite(Number(nowMs))) {
-      body += " \u00B7 " + endsInLabel(alerts[0].endsAt, nowMs)
-    }
-  } else {
-    var list = alerts.slice(0, 4)
-    var names = []
-    for (var i = 0; i < list.length; i++) {
-      names.push(gameDisplayTitle(list[i]))
-    }
-    var extra = alerts.length - names.length
-    body = names.join(", ")
-    if (extra > 0) body += " and " + extra + " more"
+  var singleBody = gameDisplayTitle(alerts[0])
+  if (alerts.length === 1 && alerts[0].endsAt && isFinite(Number(nowMs))) {
+    singleBody += " \u00B7 " + endsInLabel(alerts[0].endsAt, nowMs)
   }
-
-  var argv = [
-    "omarchy-notification-send",
-    "--app-name", "Loot Drops",
-    "-g", BAR_ICON,
-    "-u", "normal",
-    "-t", "12000",
-    String(headline).replace(/^-+/, "").trim() || ("Ending Soon on " + label),
-    body,
-    "--action", "View All", "omarchy-shell", "-q", IPC_TARGET, "open"
-  ]
-
-  if (alerts.length === 1) {
-    var id = scrubId(alerts[0].id)
-    if (id) {
-      argv = argv.concat([
-        "--action", "Open Game Store", "omarchy-shell", "-q", IPC_TARGET,
-        "openGame", store, id,
-        "--action", "Mark as seen", "omarchy-shell", "-q", IPC_TARGET,
-        "markSeen", store, id
-      ])
-    }
-  }
-
-  return argv
+  return buildNotificationArgs(store, alerts, "Ending Soon on " + label, singleBody)
 }
 
 // ---------------------------------------------------------------------------
@@ -1649,16 +1643,11 @@ function contributing(on, perStore) {
   return out
 }
 
-// The panel's headline. The plugin's name is the title and the count moves to
-// the subtitle, which names the stores contributing rows.
 function heroTitle() {
   return "LOOT DROPS"
 }
 
 function heroDetail(perStore, on) {
-  // Only stores actually contributing rows are named, so an enabled store
-  // with nothing free is not listed next to the count. When none contribute,
-  // distinguish "nothing watched" from "watched but empty".
   var watched = storeList(contributing(on, perStore))
   if (watched === "") {
     return activeStores(on).length === 0
@@ -1670,7 +1659,6 @@ function heroDetail(perStore, on) {
   return total + " " + noun + " \u00B7 " + watched
 }
 
-// Per-store tallies for the bar tooltip, e.g. "Steam 3 · Epic 5".
 function tooltipDetail(perStore, on) {
   var parts = []
   for (var i = 0; i < STORES.length; i++) {
@@ -1683,7 +1671,6 @@ function tooltipDetail(perStore, on) {
   return parts.join(" \u00B7 ")
 }
 
-// "Ends in 6h" / "Ended", for the ending-soon marker's tooltip.
 function endsInLabel(endsAt, nowMs) {
   var end = parseTime(endsAt)
   if (!end) return "Ending soon"
@@ -1692,8 +1679,6 @@ function endsInLabel(endsAt, nowMs) {
   return "Ends in " + ageLabel(left)
 }
 
-// Compact inline countdown for a game row's right margin: "6h", "3d", "Ended",
-// or "" when the store does not publish an end date.
 function shortTimeLeft(endsAt, nowMs) {
   var end = parseTime(endsAt)
   if (!end) return ""
@@ -1702,7 +1687,6 @@ function shortTimeLeft(endsAt, nowMs) {
   return ageLabel(left)
 }
 
-// "Free in 3d" / "Starting soon", for upcoming Epic giveaways.
 function startsInLabel(startsAt, nowMs) {
   var start = parseTime(startsAt)
   if (!start) return "Upcoming"
@@ -1719,10 +1703,6 @@ function shortStartsIn(startsAt, nowMs) {
   return "in " + ageLabel(left)
 }
 
-
-// The only thing a store row still says: that its fetch failed. The empty and
-// "N free games" states are gone, because the panel's subtitle already counts
-// the games and an empty store needs no explanation.
 function storeErrorLabel(store, errors) {
   var error = errors && errors[store]
   return error && error.message ? error.message : ""
@@ -1744,8 +1724,7 @@ var MAX_AGE_DAYS = 365
 
 function ageLabel(ms) {
   var value = Number(ms)
-  // A non-numeric or negative age is treated as "just happened" rather than
-  // rendered as NaN, which is how this read before.
+  // Treat non-numeric or negative ages as 0s rather than rendering NaN.
   if (!isFinite(value) || value <= 0) return "0s"
   var seconds = Math.floor(value / 1000)
   if (seconds < 60) return seconds + "s"

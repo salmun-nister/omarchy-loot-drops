@@ -20,12 +20,14 @@ const Model = new Function(`"use strict";\n${source}\nreturn {
   scrubTitle, scrubId, safeUrl, searchUrl, steamClientUrl, httpResultAction,
   enabled, notifyFor, setting,
   normalizeCountry, countryInput, normalizeRefreshMinutes, normalizeMaxStoreNotifications, countrySetting, countryPatch, epicQuery, epicMobile, epicMobileUrl, platformGlyph, gameDisplayTitle, PLATFORM_GLYPHS, parseStore, parseSteam,
-  parseEpic, filterEpicAddOns, parseEpicMobile, mergeEpicGames, epicAssemblyResult, parseGog, parseAmazon, emptySeen, parseSeen, serializeSeen, diffStore, unprimeStore,
+  parseEpic, filterEpicAddOns, parseEpicMobile, mergeEpicGames, epicAssemblyResult,
+  GOG_SECTIONS_HOST, gogPageUrl, gogSectionUrl, parseGogPage, parseGog, mergeGogGames, gogAssemblyResult,
+  parseAmazon, emptySeen, parseSeen, serializeSeen, diffStore, unprimeStore,
   notificationArgs, endingSoonNotificationArgs, totalGames, activeStores, statusTitle,
   storeErrorLabel, freshnessLabel, ageLabel, firstId, matchAttr,
   storeList, heroTitle, heroDetail, contributing, tooltipDetail, endsInLabel,
   shortTimeLeft, startsInLabel, shortStartsIn,
-  BAR_ICON, STORE_LABELS, STORE_SHORT,
+  BAR_ICON, STORE_SHORT,
   acknowledgeGame, acknowledgeAll, forgetGame, unseenIds, hasUnseen, acknowledgedOf, remindedOf,
   endingSoonReminders, STORE_GLYPHS,
   splitSeenGames, hiddenSeenLabel,
@@ -46,6 +48,13 @@ function epicFixture() {
     .replaceAll('2026-10-15T15:00:00.000Z', at(10))   // live window closes
     .replaceAll('2026-10-22T15:00:00.000Z', at(20))   // upcoming opens
     .replaceAll('2026-10-29T15:00:00.000Z', at(27));  // upcoming closes
+}
+
+function gogFixture() {
+  const day = 24 * 60 * 60 * 1000;
+  const futureEnd = new Date(Date.now() + 2 * day).toISOString();
+  return fixture('gog-giveaway.json')
+    .replaceAll('2026-11-02T17:00:59+03:00', futureEnd);
 }
 
 test('URL allowlist accepts only the store host over https', () => {
@@ -134,7 +143,7 @@ test('age labels never render NaN and stay bounded', () => {
 test('the search page falls back to an enabled store', () => {
   assert.equal(Model.searchUrl('steam'),
     'https://store.steampowered.com/search/?maxprice=free&specials=1');
-  assert.equal(Model.searchUrl('gog'), 'https://www.gog.com/giveaways');
+  assert.equal(Model.searchUrl('gog'), 'https://www.gog.com/#giveaway');
   assert.equal(Model.searchUrl(''), '');
   assert.equal(Model.searchUrl('', 'epic'), 'https://store.epicgames.com/free-games');
   assert.equal(Model.searchUrl('nintendo', 'steam'),
@@ -194,6 +203,118 @@ test('epic builds links from the catalog mapping, with urlSlug fallback', () => 
     'an empty catalogNs falls back to urlSlug');
 });
 
+test('epic links add-ons to their own offer page, not the base game', () => {
+  const day = 24 * 60 * 60 * 1000;
+  const at = days => new Date(Date.now() + days * day).toISOString();
+  const free = {
+    promotionalOffers: [{
+      promotionalOffers: [{
+        startDate: at(-1),
+        endDate: at(1),
+        discountSetting: { discountPercentage: 0 },
+      }],
+    }],
+  };
+  const payload = {
+    data: {
+      Catalog: {
+        searchStore: {
+          elements: [
+            {
+              id: 'dlc-afterkill',
+              title: 'Dying Light: The Beast - Action Hero Essentials',
+              offerType: 'ADD_ON',
+              urlSlug: 'dying-light-the-beast-afterkill',
+              catalogNs: {
+                mappings: [
+                  { pageSlug: 'dying-light-the-beast-prepurchasetesting02-70d93d', pageType: 'offer' },
+                  { pageSlug: 'dying-light-the-beast-60a36c', pageType: 'productHome' },
+                  { pageSlug: 'dying-light-the-beast-dying-light-the-beast-afterkill-9f2be9', pageType: 'offer' },
+                ],
+              },
+              promotions: free,
+            },
+            {
+              id: 'dlc-hellraid',
+              title: 'Dying Light - Hellraid',
+              offerType: 'ADD_ON',
+              urlSlug: 'dying-light--hellraid',
+              catalogNs: {
+                mappings: [
+                  { pageSlug: 'dying-light--godfather-bundle', pageType: 'offer' },
+                  { pageSlug: 'dying-light', pageType: 'productHome' },
+                  { pageSlug: 'dying-light--hellraid', pageType: 'offer' },
+                ],
+              },
+              promotions: free,
+            },
+            {
+              id: 'edition-deluxe',
+              title: 'Skull and Bones Deluxe Edition',
+              offerType: 'EDITION',
+              urlSlug: 'skull-and-bones--deluxe-edition-y3',
+              catalogNs: {
+                mappings: [
+                  { pageSlug: 'skull-and-bones--premium-edition', pageType: 'offer' },
+                  { pageSlug: 'skull-and-bones', pageType: 'productHome' },
+                  { pageSlug: 'skull-and-bones--deluxe-edition', pageType: 'offer' },
+                ],
+              },
+              promotions: free,
+            },
+            {
+              id: 'base-with-offers',
+              title: 'A Base Game',
+              offerType: 'BASE_GAME',
+              urlSlug: 'base-game',
+              catalogNs: {
+                mappings: [
+                  { pageSlug: 'base-game--deluxe-edition', pageType: 'offer' },
+                  { pageSlug: 'base-game-123456', pageType: 'productHome' },
+                ],
+              },
+              promotions: free,
+            },
+            {
+              id: 'hostile-offer-page',
+              title: 'Hostile Mapping DLC',
+              offerType: 'ADD_ON',
+              urlSlug: 'safe-slug',
+              catalogNs: {
+                mappings: [
+                  { pageSlug: 'https://evil.test/pwn', pageType: 'offer' },
+                  { pageSlug: 'safe-home-123456', pageType: 'productHome' },
+                ],
+              },
+              promotions: free,
+            },
+          ],
+        },
+        upcoming: { elements: [] },
+      },
+    },
+  };
+
+  const result = Model.parseEpic(JSON.stringify(payload));
+  const byId = Object.fromEntries(result.games.map(g => [g.id, g]));
+
+  assert.equal(byId['dlc-afterkill'].url,
+    'https://store.epicgames.com/p/dying-light-the-beast-dying-light-the-beast-afterkill-9f2be9',
+    'a DLC page that prefixes the offer slug and appends a hash');
+  assert.equal(byId['dlc-hellraid'].url,
+    'https://store.epicgames.com/p/dying-light--hellraid',
+    'a DLC page that equals the offer slug');
+  assert.equal(byId['edition-deluxe'].url,
+    'https://store.epicgames.com/p/skull-and-bones--deluxe-edition',
+    'an edition slug with a store variant suffix');
+  assert.equal(byId['base-with-offers'].url,
+    'https://store.epicgames.com/p/base-game-123456',
+    'a base game still uses its product home page');
+  assert.equal(byId['hostile-offer-page'].url,
+    'https://store.epicgames.com/p/safe-home-123456',
+    'an unsafe offer page is dropped by scrubId and cannot escape the Epic host');
+});
+
 test('epic scrubs markup-shaped titles', () => {
   const result = Model.parseEpic(epicFixture());
   const hostile = result.games.find(g => g.id === 'id-markup');
@@ -207,6 +328,10 @@ test('epic asks the catalog for zero-price offers', () => {
   assert.equal(blank.variables.country, null, 'a blank country must be null, not ""');
   assert.equal(blank.variables.priceRange, '[0,0]');
   assert.match(blank.query, /onSale:\s*true/);
+  assert.match(blank.query, /catalogNs\{mappings\{pageSlug pageType\}\}/,
+    'add-on links need every mapping, not only the product home page');
+  assert.ok(!blank.query.includes('mappings(pageType:"productHome")'),
+    'a product-home filter hides the offer page an add-on must link to');
   assert.equal(JSON.parse(Model.epicQuery('de')).variables.country, 'DE');
   assert.equal(JSON.parse(Model.epicQuery('USA')).variables.country, null);
 });
@@ -389,56 +514,134 @@ test('epic mobile alerts keep their platform and label every notification', () =
   assert.ok(bothBody.includes('\u{F0032}') && bothBody.includes('\u{F0037}'));
 });
 
-test('gog reports a running giveaway', () => {
-  const result = Model.parseGog(fixture('gog-giveaway.json'));
-  assert.equal(result.ok, true);
-  assert.equal(result.games.length, 1);
-  assert.equal(result.games[0].title, 'Giveaway Game');
-  assert.equal(result.games[0].store, 'gog');
-  assert.equal(result.games[0].url, 'https://www.gog.com/game/giveaway_game');
+test('gog url builders pin sections.gog.com and reject unsafe section ids', () => {
+  assert.equal(Model.gogPageUrl(),
+    'https://sections.gog.com/v1/pages/2f?locale=en-US');
+  assert.equal(Model.gogSectionUrl('5fc1d634-cb15-4288-a390-3d4da7d981b6'),
+    'https://sections.gog.com/v1/pages/2f/sections/5fc1d634-cb15-4288-a390-3d4da7d981b6?locale=en-US');
+  for (const bad of ['', '..', '../2f', 'a/b', 'a?b=1', 'a b', 'x'.repeat(65), null]) {
+    assert.equal(Model.gogSectionUrl(bad), '', `accepted unsafe section id: ${bad}`);
+  }
 });
 
-test('gog rejects a body that is not an object', () => {
-  for (const body of ['', 'null', '[]', '"str"', '{"id":"a b","title":"x"}',
-    '{"id":"../../etc/passwd","title":"x"}']) {
+test('gog page parser extracts GIVEAWAY_SECTION ids and handles an empty storefront', () => {
+  const empty = Model.parseGogPage(fixture('gog-no-giveaway.json'));
+  assert.deepEqual(empty, { ok: true, sectionIds: [] });
+
+  const mixed = Model.parseGogPage(JSON.stringify({
+    sections: [
+      { sectionId: '11111111-1111-1111-1111-111111111111', sectionType: 'PRODUCTS_SECTION' },
+      { sectionId: '5fc1d634-cb15-4288-a390-3d4da7d981b6', sectionType: 'GIVEAWAY_SECTION', isPersonalized: false, visibilityControl: 'ALL' },
+      { sectionId: '22222222-2222-2222-2222-222222222222', sectionType: 'GIVEAWAY_SECTION', isPersonalized: true, visibilityControl: 'LOGGED_IN' },
+      { sectionId: '33333333-3333-3333-3333-333333333333', sectionType: 'GIVEAWAY_SECTION', isForPatronsOnly: true },
+      { sectionId: '5fc1d634-cb15-4288-a390-3d4da7d981b6', sectionType: 'GIVEAWAY_SECTION' },
+      { sectionId: '44444444-4444-4444-4444-444444444444', sectionType: 'GIVEAWAY_SECTION' },
+      { sectionId: '55555555-5555-5555-5555-555555555555', sectionType: 'GIVEAWAY_SECTION' }
+    ]
+  }));
+  assert.equal(mixed.ok, true);
+  assert.deepEqual(mixed.sectionIds, [
+    '5fc1d634-cb15-4288-a390-3d4da7d981b6',
+    '22222222-2222-2222-2222-222222222222',
+    '44444444-4444-4444-4444-444444444444'
+  ], 'patrons-only skipped, personalized kept, duplicates dropped, capped at 3');
+
+  for (const bad of ['', 'null', '[]', '{}', '{"sections":"nope"}',
+    '{"sections":[{"sectionType":"GIVEAWAY_SECTION","sectionId":"../evil"}]}']) {
+    const res = Model.parseGogPage(bad);
+    assert.equal(res.ok, false, `accepted bad page: ${bad}`);
+    assert.equal(res.error, 'invalid-response');
+  }
+});
+
+test('gog reports a running giveaway from a GIVEAWAY_SECTION detail payload', () => {
+  const result = Model.parseGog(gogFixture());
+  assert.equal(result.ok, true);
+  assert.equal(result.games.length, 1);
+  assert.equal(result.games[0].id, '1207659150');
+  assert.equal(result.games[0].title, 'A New Beginning: Final Cut');
+  assert.equal(result.games[0].store, 'gog');
+  assert.equal(result.games[0].url, '');
+  assert.ok(result.games[0].endsAt.length > 0);
+  // Every caller resolves GOG banner giveaways to the homepage claim banner
+  // rather than a potentially paid /game/<slug> page.
+  assert.equal(Model.safeUrl('gog', result.games[0].url) || Model.searchUrl('gog'),
+    'https://www.gog.com/#giveaway');
+});
+
+test('gog drops expired and upcoming giveaway windows at parse time', () => {
+  const now = Date.parse('2026-12-06T12:00:00Z');
+  // The un-rebased fixture ended on 2026-11-02 and must drop against Dec 6.
+  const expired = Model.parseGog(fixture('gog-giveaway.json'), now);
+  assert.deepEqual(expired, { ok: true, games: [] });
+
+  const upcoming = Model.parseGog(JSON.stringify({
+    properties: {
+      startDate: '2026-12-08T12:00:00Z',
+      endDate: '2026-12-11T12:00:00Z',
+      product: { id: '999', title: 'Future Game' }
+    }
+  }), now);
+  assert.deepEqual(upcoming, { ok: true, games: [] });
+
+  const active = Model.parseGog(JSON.stringify({
+    properties: {
+      startDate: '2026-12-05T12:00:00Z',
+      endDate: '2026-12-08T12:00:00Z',
+      product: { id: '999', title: 'Live Game' }
+    }
+  }), now);
+  assert.equal(active.ok, true);
+  assert.equal(active.games.length, 1);
+  assert.equal(active.games[0].title, 'Live Game');
+});
+
+test('gog rejects malformed section responses and treats empty signed-out properties as empty', () => {
+  for (const body of ['', 'null', '[]', '"str"', '{}', '{"properties":[]}',
+    '{"properties":{"product":"bad"}}',
+    '{"properties":{"product":{"id":"a b","title":"x"}}}',
+    '{"properties":{"product":{"id":"../../etc/passwd","title":"x"}}}']) {
     const result = Model.parseGog(body);
     assert.equal(result.ok, false, `accepted ${body}`);
     assert.equal(result.error, 'invalid-response');
     assert.deepEqual(result.games, []);
   }
-  // A well-formed giveaway with an unusable title is a valid response that
-  // simply has nothing to show, which is not the same as a malformed one.
-  assert.deepEqual(Model.parseGog('{"id":"123","title":""}'),
+  // A signed-out section with no product or an unusable title is valid-empty.
+  assert.deepEqual(Model.parseGog('{"properties":{}}'), { ok: true, games: [] });
+  assert.deepEqual(Model.parseGog('{"properties":{"product":null}}'), { ok: true, games: [] });
+  assert.deepEqual(Model.parseGog('{"properties":{"product":{"id":"123","title":""}}}'),
     { ok: true, games: [] });
 });
 
-// A giveaway with an id and title but no usable slug used to throw a
-// ReferenceError from an undeclared `url`, which escaped the fetch callback and
-// left GOG's busy flag set so it never refreshed again. It must list instead,
-// with an empty url so the caller falls back to the store search.
-test('gog lists a giveaway that has no usable slug', () => {
-  const result = Model.parseGog('{"id":"123","title":"No Slug Game","endDate":"2026-10-20T15:00:00Z"}');
-  assert.equal(result.ok, true);
-  assert.equal(result.games.length, 1);
-  assert.equal(result.games[0].title, 'No Slug Game');
-  assert.equal(result.games[0].url, '');
-  assert.equal(Model.safeUrl('gog', result.games[0].url) || Model.searchUrl('gog'),
-    'https://www.gog.com/giveaways');
-});
+test('gog assembly merges deduped games and separates ok, partial, and failure modes', () => {
+  const g1 = { store: 'gog', id: '1', title: 'First', url: '', endsAt: '' };
+  const g2 = { store: 'gog', id: '2', title: 'Second', url: '', endsAt: '' };
 
-// The slug path must leave no implicit global behind: a slugged response
-// followed by a slugless one must yield "" rather than the previous url.
-test('gog does not leak the slug url between responses', () => {
-  assert.equal(Model.parseGog(fixture('gog-giveaway.json')).games[0].url,
-    'https://www.gog.com/game/giveaway_game');
-  const next = Model.parseGog('{"id":"999","title":"Another Game"}');
-  assert.equal(next.games[0].url, '');
+  const ok = Model.gogAssemblyResult({ games: [g1, g1, g2], httpFailed: 0, parseFailed: 0 });
+  assert.equal(ok.mode, 'ok');
+  assert.equal(ok.games.length, 2);
+
+  const partial = Model.gogAssemblyResult({ games: [g1], httpFailed: 1, parseFailed: 0 });
+  assert.equal(partial.mode, 'partial');
+  assert.equal(partial.games.length, 1);
+  assert.equal(partial.errorLabel, 'Could not reach GOG');
+
+  const httpFail = Model.gogAssemblyResult({ games: [], httpFailed: 1, parseFailed: 0 });
+  assert.equal(httpFail.mode, 'fail');
+  assert.equal(httpFail.errorLabel, 'Could not reach GOG');
+
+  const parseFail = Model.gogAssemblyResult({ games: [], httpFailed: 0, parseFailed: 1 });
+  assert.equal(parseFail.mode, 'fail');
+  assert.equal(parseFail.errorLabel, 'Store returned an unexpected response');
+
+  const expiredAll = Model.gogAssemblyResult({ games: [], httpFailed: 0, parseFailed: 0 });
+  assert.deepEqual(expiredAll, { games: [], mode: 'ok', errorLabel: '' });
 });
 
 test('parseStore routes each store and refuses an unknown one', () => {
   assert.equal(Model.parseStore('steam', fixture('steam-free.json')).ok, true);
   assert.equal(Model.parseStore('epic', epicFixture()).ok, true);
-  assert.equal(Model.parseStore('gog', fixture('gog-giveaway.json')).ok, true);
+  assert.equal(Model.parseStore('gog', gogFixture()).ok, true);
   assert.equal(Model.parseStore('amazon', fixture('amazon-claims.html')).ok, true);
   const unknown = Model.parseStore('nintendo', '{}');
   assert.equal(unknown.ok, false);
@@ -695,8 +898,8 @@ test('a store row says only why it failed, and nothing otherwise', () => {
   assert.equal(Model.storeErrorLabel('gog', {}), '');
   assert.equal(Model.storeErrorLabel('steam', {}), '');
   assert.equal(Model.storeErrorLabel('epic', undefined), '');
-  // A 404 from GOG is a healthy empty store, so it must not surface as an error.
-  assert.equal(Model.storeErrorLabel('gog', { gog: { httpStatus: 404, message: '' } }), '');
+  // An empty error entry produces no label.
+  assert.equal(Model.storeErrorLabel('gog', { gog: { message: '' } }), '');
 });
 
 test('status copy reflects only the enabled stores', () => {
@@ -1098,7 +1301,7 @@ test('Steam parser supports bundles and packages alongside apps, and steamClient
   assert.equal(Model.steamClientUrl({ store: 'steam', id: '123/evil' }), '');
 });
 
-test('httpResultAction classifies exit codes, HTTP status codes, GOG 404, and missing Chromium', () => {
+test('httpResultAction classifies exit codes, HTTP status codes, and missing Chromium', () => {
   const missingChromium = Model.httpResultAction('amazon', 127, '');
   assert.equal(missingChromium.ok, false);
   assert.equal(missingChromium.retryable, false);
@@ -1109,10 +1312,10 @@ test('httpResultAction classifies exit codes, HTTP status codes, GOG 404, and mi
   assert.equal(netErr.retryable, true);
   assert.equal(netErr.error, 'Could not reach Steam');
 
-  const gogEmpty = Model.httpResultAction('gog', 0, '{"message":"Not Found"}\n404');
-  assert.equal(gogEmpty.ok, true);
-  assert.equal(gogEmpty.empty, true);
-  assert.equal(gogEmpty.body, '');
+  const gog404 = Model.httpResultAction('gog', 0, '{"message":"Not Found"}\n404');
+  assert.equal(gog404.ok, false);
+  assert.equal(gog404.retryable, true);
+  assert.equal(gog404.error, 'Could not reach GOG');
 
   const steam404 = Model.httpResultAction('steam', 0, 'not found\n404');
   assert.equal(steam404.ok, false);

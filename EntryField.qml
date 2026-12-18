@@ -1,7 +1,6 @@
 import QtQuick
 import QtQuick.Window
 import Quickshell
-import Quickshell.Io
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
@@ -96,15 +95,12 @@ Item {
     anchorPosition = next.anchor
     _applying = false
   }
-  // A user edit: checked against the optional filter, then applied.
   function edit(next) {
     if (next.text === text) { apply(next); return true }
     if (acceptInput && !acceptInput(next.text)) return false
     apply(next)
     return true
   }
-  // What the caller wants the field to hold, once the text is cleaned of
-  // control characters and run through the optional normaliser.
   function sanitized(value) {
     var text = Edit.clean(value)
     return sanitize ? String(sanitize(text)) : text
@@ -115,10 +111,11 @@ Item {
   function startPaste() {
     if (pasting || cappedRun === "") return
     pasting = true
-    paste.exited = false
-    paste.streamDone = false
-    paste.lastExitCode = -1
-    paste.running = true
+    paste.start([
+      root.python, root.cappedRun, String(Edit.PASTE_LIMIT),
+      root.timeoutBin, "-k", "1", "2",
+      root.pasteBin, "--no-newline", "--type", "text"
+    ])
     pasteDeadline.restart()
   }
   // The clipboard is only ever written here. Copy never reads it.
@@ -146,16 +143,6 @@ Item {
     var value = String(event.text || "")
     if (Edit.clean(value) !== value) return ""
     return value
-  }
-
-  // Typed text from a key event, or "" for anything that is not plain input
-  // (a shortcut, a control character, or an input-method composition). The
-  // normaliser runs here too, so a character the field does not accept is
-  // dropped where it arrives instead of at commit time.
-  function typed(event) {
-    var value = rawTyped(event)
-    if (value === "") return ""
-    return sanitize ? String(sanitize(value)) : value
   }
 
   function handle(event) {
@@ -204,7 +191,6 @@ Item {
     anchorPosition = cursorPosition
   }
 
-  // The user asked to stop editing: the panel takes the keyboard back.
   function finish(explicit) {
     if (explicit) _explicitFinish = true
     editingFinished(explicit)
@@ -328,39 +314,14 @@ Item {
 
   // The only clipboard read: an explicit paste, out of process, under a total
   // deadline and a byte cap. The command carries no user data.
-  Process {
+  CommandRunner {
     id: paste
-    property bool exited: false
-    property bool streamDone: false
-    property int lastExitCode: -1
-    function finishPaste(exitCode) {
-      if (!root.pasting || !exited || !streamDone) return
+    onFinished: function(exitCode, output) {
+      if (!root.pasting) return
       pasteDeadline.stop()
-      // Only a read that finished normally may change the field. An
-      // overflow or a timeout must leave the value and the selection
-      // alone, so the failed transfer's output is discarded rather than
-      // inserted over what the user had.
-      var value = Edit.pasteOutcome(exitCode, pasteOutput.text)
+      var value = Edit.pasteOutcome(exitCode, output)
       if (value !== null && root.activeFocus) root.pasteText(value)
       root.pasting = false
-    }
-    command: [
-      root.python, root.cappedRun, String(Edit.PASTE_LIMIT),
-      root.timeoutBin, "-k", "1", "2",
-      root.pasteBin, "--no-newline", "--type", "text"
-    ]
-    stdout: StdioCollector {
-      id: pasteOutput
-      waitForEnd: true
-      onStreamFinished: {
-        paste.streamDone = true
-        paste.finishPaste(paste.lastExitCode)
-      }
-    }
-    onExited: function(exitCode, exitStatus) {
-      lastExitCode = exitCode
-      exited = true
-      finishPaste(lastExitCode)
     }
   }
   Timer {
@@ -368,9 +329,7 @@ Item {
     interval: 4000
     onTriggered: {
       root.pasting = false
-      paste.exited = false
-      paste.streamDone = false
-      paste.running = false
+      paste.stop()
     }
   }
 }

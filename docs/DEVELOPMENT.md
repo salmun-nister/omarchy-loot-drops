@@ -48,9 +48,11 @@ Its live and upcoming windows are absolute dates, so the tests rebase them on
 `epic-mobile-android.json` and `epic-mobile-ios.json` are real discover-feed
 captures with added expired and free-to-play entries, so the parser's rejections
 are asserted against a real shape.
-`gog-giveaway.json` is the documented success shape and is **fixture-only**: GOG
-had nothing running on 9 October 2026, so that path is not live-verified. See
-`DESIGN.md`.
+`gog-no-giveaway.json` is a real `sections.gog.com/v1/pages/2f` capture with no
+`GIVEAWAY_SECTION`, and `gog-giveaway.json` matches the captured
+`GIVEAWAY_SECTION` detail shape (rebased on `now` in `model.test.mjs`). An
+active GOG giveaway is still awaiting end-to-end observation on this desktop.
+See `DESIGN.md`.
 
 ## Live testing on this machine
 
