@@ -129,6 +129,23 @@ var SEARCH_URLS = {
   "amazon": "https://luna.amazon.com/claims/home"
 }
 
+// Browsers that can render Amazon Luna's claims page with --headless
+// --dump-dom. All are Chromium-family browsers and accept the same flags;
+// Firefox and other engines have no equivalent flag. `lib/headless-browser`
+// runs the first path that is an executable file. The paths are absolute so
+// PATH cannot substitute a different binary, matching the other commands this
+// widget starts. Google Chrome comes first because current Omarchy ships it
+// as the default browser in place of Chromium.
+var RENDERER_CANDIDATES = [
+  "/usr/bin/google-chrome-stable",
+  "/usr/bin/chromium",
+  "/usr/bin/brave",
+  "/usr/bin/brave-origin",
+  "/usr/bin/microsoft-edge-stable",
+  "/usr/bin/vivaldi-stable",
+  "/usr/bin/opera"
+]
+
 // Private-use Nerd Fonts 3.5.1 glyphs (unlike emoji-presentation codepoints
 // such as U+26A1, private-use glyphs render monochrome and follow the theme).
 // BAR_ICON: Material Design treasure chest (U+F0726).
@@ -282,7 +299,7 @@ function steamClientUrl(game) {
 
 // Classify a completed fetch command's exit status and stdout before parsing.
 // Separating process exit codes from HTTP status codes prevents network
-// failures, HTTP 4xx/5xx, or missing Chromium (exit 127) from being misreported
+// failures, HTTP 4xx/5xx, or a missing browser (exit 127) from being misreported
 // as "Store returned an unexpected response".
 function httpResultAction(store, exitCode, raw) {
   var label = STORE_LABELS[store] || store
@@ -291,7 +308,7 @@ function httpResultAction(store, exitCode, raw) {
       ok: false,
       empty: false,
       body: "",
-      error: "Chromium is required but was not installed",
+      error: "A Chromium-based browser is required but none was found",
       retryable: false
     }
   }
@@ -331,7 +348,7 @@ function enabled(settings) {
     "steam": setting(settings, "steamEnabled", true),
     "epic": setting(settings, "epicEnabled", true),
     "gog": setting(settings, "gogEnabled", true),
-    // Off by default: this store renders a page in headless Chromium, so it
+    // Off by default: this store renders a page in a headless browser, so it
     // costs more than a single request and is only worth it if the user wants
     // Amazon's giveaways.
     "amazon": setting(settings, "amazonEnabled", false)
@@ -1058,10 +1075,10 @@ function gogAssemblyResult(state) {
 // Amazon Luna has no endpoint a script may read: the claims grid exists only
 // after the page's own scripts run, and the GraphQL behind it rejects clients
 // without a browser's TLS fingerprint. The widget therefore renders the
-// signed-out claims page in headless Chromium and this parser reads the
-// produced DOM. The pre-script shell contains neither marker below, so a page
-// without the grid is a bot block, a sign-in wall or a redesign and must
-// surface as an error rather than as an empty store. A grid that yields no
+// signed-out claims page in a headless Chromium-family browser and this parser
+// reads the produced DOM. The pre-script shell contains neither marker below,
+// so a page without the grid is a bot block, a sign-in wall or a redesign and
+// must surface as an error rather than as an empty store. A grid that yields no
 // cards is treated the same way: the container only exists once the app has
 // rendered, and Luna always has a current lineup, so an empty parse is a markup
 // change rather than a healthy empty store.

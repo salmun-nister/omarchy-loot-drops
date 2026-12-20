@@ -44,7 +44,7 @@ credentials, no accounts, no API keys, no login, no privileged operations.
 | Steam | `store.steampowered.com/search/results/?maxprice=free&specials=1&infinite=1` | scrape `results_html`; `specials=1` already excludes free-to-play | 200, 2 games |
 | Epic | `store.epicgames.com/graphql`, `searchStore` with `onSale: true` and `priceRange: "[0,0]"` | `promotions.promotionalOffers[].promotionalOffers[]` with `discountPercentage: 0` **and** `endDate > now` | 200, 3 free, including a developer giveaway |
 | GOG | `sections.gog.com/v1/pages/2f?locale=en-US`, then `/sections/<sectionId>` when a `GIVEAWAY_SECTION` is present | `properties.product` with `endDate > now` (and `startDate <= now` when present); clicks open `www.gog.com/#giveaway` | 200, 0 giveaway sections (checked 6 Dec 2026); 200, 1 giveaway (*Circle Empires*, verified live 18 Dec 2026) |
-| Amazon Luna | `luna.amazon.com/claims/home`, rendered signed out in headless Chromium | cards inside `data-a-target="offer-list-FGWP_FULL"`, each wrapped in a `/claims/<slug>/dp/<id>` link | 200, 15 games, no login |
+| Amazon Luna | `luna.amazon.com/claims/home`, rendered signed out in a headless Chromium-based browser | cards inside `data-a-target="offer-list-FGWP_FULL"`, each wrapped in a `/claims/<slug>/dp/<id>` link | 200, 8 games, no login (verified live 20 Dec 2026) |
 
 ### Findings that change the implementation
 
@@ -78,9 +78,11 @@ credentials, no accounts, no API keys, no login, no privileged operations.
   `csrf-token` and anonymous cookies answered once with an empty `primeOffers`
   and then returned HTTP 418 to every retry; `gaming.amazon.com/graphql` now
   answers 418/403. That is Amazon's WAF fingerprinting a non-browser client, so
-  the render is the transport. Chromium is an Omarchy base package, the render
-  takes about 2.5 seconds, and the grid marker is absent from the pre-script
-  shell — which is what makes "no grid" an error rather than an empty store.
+  the render is the transport. Google Chrome and Chromium are Omarchy base
+  packages, Brave, Brave Origin, Microsoft Edge, Vivaldi and Opera share the
+  same headless flags, the render takes a few seconds, and the grid marker is
+  absent from the pre-script shell, which is what makes "no grid" an error
+  rather than an empty store.
 - **Amazon's item ids are 50 characters** (`amzn1.pg.item.` plus a UUID), so the
   shared id cap is 64 rather than 40.
 
@@ -281,7 +283,7 @@ Kept distinct per store, never collapsed into generic fallback:
 | `none-free` | fetched successfully, nothing currently free |
 | `unreachable` | network failure or non-200 status |
 | `invalid-response` | body did not parse or had an unexpected shape |
-| `renderer-missing` | Amazon Luna is on but `/usr/bin/chromium` is not installed |
+| `renderer-missing` | Amazon Luna is on but none of the supported Chromium-based browsers is installed |
 
 A failed fetch **never** overwrites the last good list. The panel degrades to
 stale-with-error rather than empty.
@@ -289,8 +291,10 @@ stale-with-error rather than empty.
 ## External commands
 
 `/usr/bin/python3` (interpreter for this plugin's own helpers; already an
-Omarchy desktop dependency, pulled in by `uwsm`), `/usr/bin/timeout` and
-`/usr/bin/chromium` (Amazon Luna's renderer; both Omarchy base packages), `curl`,
+Omarchy desktop dependency, pulled in by `uwsm`), `/usr/bin/timeout` and the
+Chromium-family browser picked from `Model.RENDERER_CANDIDATES` (Google Chrome
+or Chromium, both Omarchy base packages, plus Brave, Brave Origin, Microsoft
+Edge, Vivaldi and Opera; Amazon Luna's renderer), `curl`,
 `omarchy-notification-send`, `omarchy-shell`. The interpreter, `timeout` and the
 browser are named absolutely rather than taken from `PATH`, so neither a version
 manager nor a user-writable directory can substitute them. **No credentials. No
@@ -336,11 +340,11 @@ is intercepted.
 
 ## Ownership and attribution
 
-This plugin ships its own code. `lib/capped-run`, `lib/seen-state`, `Model.js`
-and `BarWidget.qml` were written for it, informed by
-[Steam Sniper](https://github.com/nille/omarchy-steam-sniper), which watches
-Steam alone. No third-party code is vendored, so there is no licence obligation
-beyond this repository's own MIT licence. `CREDITS.md` records the lineage and
+This plugin ships its own code. `lib/capped-run`, `lib/seen-state`,
+`lib/headless-browser`, `Model.js` and `BarWidget.qml` were written for it,
+informed by [Steam Sniper](https://github.com/nille/omarchy-steam-sniper), which
+watches Steam alone. No third-party code is vendored, so there is no licence
+obligation beyond this repository's own MIT licence. `CREDITS.md` records the lineage and
 the rule for any code vendored later.
 
 The file-plumbing primitives in `lib/seen-state` — descriptor-relative opens with
@@ -680,7 +684,7 @@ Completed evidence:
     removing the old per-store override maps.
   - `Model.httpResultAction` separates process exit status, HTTP status codes
     (without curl `-f`, so GOG `404` stays an empty store while `5xx` becomes a
-    retryable error), and missing Chromium (`exit 127`). Failed stores retry with
+    retryable error), and a missing renderer (`exit 127`). Failed stores retry with
     per-store exponential backoff.
   - Added `endingSoonNotify` (one-shot reminder notifications persisted in
     `seen.json` under `reminded`), `steamUseClient` (`steam://store/<id>` for
@@ -699,6 +703,16 @@ Completed evidence:
   giveaway section on `https://www.gog.com/#giveaway` for redemption, marked
   the game seen, and rendered the live GOG row in `./tests/harness/run`
   (`headers: steam, epic, gog, amazon`, 19 rows).
+- **Amazon Luna renderer detection (20 December 2026)**: `lib/headless-browser`
+  runs the first executable path from `Model.RENDERER_CANDIDATES` (Google
+  Chrome, Chromium, Brave, Brave Origin, Microsoft Edge, Vivaldi, Opera).
+  Omarchy 4.6.1-1 ships Google Chrome 159 in place of Chromium, so the old
+  `/usr/bin/chromium` command failed with exit 127. Portable checks passed:
+  `./tests/run` (107 model tests, QML lint, structure, helper checks). Live
+  checks on the same machine: the helper rendered
+  `luna.amazon.com/claims/home` in 4 seconds and parsed 8 games, and
+  `./tests/harness/run` passed with the live widget (steam 2, epic 5, gog 1,
+  amazon 8). Firefox has no `--dump-dom` flag and is not a candidate.
 
 Remaining:
 

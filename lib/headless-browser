@@ -1,0 +1,60 @@
+#!/usr/bin/python3
+"""Run the first installed Chromium-family browser headlessly.
+
+Loot Drops's own helper. Usage:
+
+    headless-browser CANDIDATE [CANDIDATE...] -- ARGS...
+
+Amazon Luna's claims page only exists after its scripts run, so the widget
+renders it with a Chromium-family browser's --headless --dump-dom. Those
+browsers share the same flags. Firefox and other engines have no equivalent
+and are not candidates.
+
+Each CANDIDATE must be an absolute path. The first one that is an executable
+regular file replaces this process via execv and receives ARGS unchanged.
+Nothing is resolved through PATH. When none is installed the exit status is
+127, which the widget classifies as a missing renderer rather than a network
+error.
+
+The candidates are fixed root-owned paths supplied by the widget, so the check
+and the exec do not race a user-controlled directory.
+"""
+
+import os
+import sys
+
+EXIT_USAGE = 2
+EXIT_RENDERER_MISSING = 127
+
+
+def fail(message):
+    print("headless-browser: %s" % message, file=sys.stderr)
+    raise SystemExit(EXIT_USAGE)
+
+
+def main():
+    args = sys.argv[1:]
+    try:
+        separator = args.index("--")
+    except ValueError:
+        fail("usage: headless-browser CANDIDATE... -- ARGS...")
+
+    candidates = args[:separator]
+    browser_args = args[separator + 1:]
+    if not candidates or not browser_args:
+        fail("usage: headless-browser CANDIDATE... -- ARGS...")
+
+    for path in candidates:
+        if not os.path.isabs(path):
+            fail("candidate must be an absolute path: %s" % path)
+        if os.path.isfile(path) and os.access(path, os.X_OK):
+            try:
+                os.execv(path, [path] + browser_args)
+            except OSError as error:
+                fail("cannot run %s: %s" % (path, error.strerror or error))
+
+    raise SystemExit(EXIT_RENDERER_MISSING)
+
+
+if __name__ == "__main__":
+    main()

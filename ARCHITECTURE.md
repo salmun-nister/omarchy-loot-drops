@@ -25,6 +25,7 @@ while notifications must continue, and document the shutdown path when you do.
 | `Model.js` | Pure functions: parse, allowlist, diff, notify, copy. No I/O. |
 | `lib/capped-run` | Byte cap on a child's stdout, killing its process group when the cap is exceeded. |
 | `lib/seen-state` | Private, atomic, no-follow read/write of `seen.json` (refusing empty or oversized payloads). |
+| `lib/headless-browser` | Runs the first installed Chromium-family browser from fixed absolute paths; exits 127 when none is found. |
 | `tests/` | Portable checks, plus a live harness. |
 | `demo/` | Renders the real widget against a committed fixture, via a `curl` shim on `PATH`. Not part of the widget. |
 
@@ -46,7 +47,7 @@ as widget settings, edited from the in-panel Settings page or the Omarchy settin
 UI, not in this file; edits update local state immediately and flush on panel
 close (with a 5-second debounce safety net).
 
-The Amazon Luna render keeps its anonymous Chromium profile at
+The Amazon Luna render keeps its anonymous browser profile at
 `~/.local/state/salmun-nister.loot-drops/browser-profile`. It is a cache, not
 state: removing it only makes the next render slower, and it holds no account.
 
@@ -57,11 +58,11 @@ re-records silently rather than announcing what it missed.
 
 ## Fetching
 
-`curl` per enabled store, plus one Chromium render for Amazon Luna, each in its
-own `CommandRunner`, so a slow or hanging store cannot delay the others and one
-failure cannot mask the rest. Output is capped by `lib/capped-run` before
-anything is parsed, and `Model.httpResultAction` separates process exit codes,
-HTTP status codes, and missing Chromium (`exit 127`).
+`curl` per enabled store, plus one headless browser render for Amazon Luna, each
+in its own `CommandRunner`, so a slow or hanging store cannot delay the others
+and one failure cannot mask the rest. Output is capped by `lib/capped-run`
+before anything is parsed, and `Model.httpResultAction` separates process exit
+codes, HTTP status codes, and a missing renderer (`exit 127`).
 Failed stores schedule per-store exponential backoff retries with jitter while
 preserving their last good game list.
 
@@ -91,13 +92,16 @@ move the baseline, so a returning feed does not replay its list as new.
 Amazon Luna has no endpoint a script may read: its claims grid exists only after
 the page's scripts run, and its GraphQL rejects clients without a browser's TLS
 fingerprint (a `curl` POST is answered with a bot block). So the widget renders
-the signed-out claims page with `chromium --headless --dump-dom`, under
-`lib/capped-run`, with `timeout` supplying the deadline `curl` gives itself. The
-profile lives inside the state directory and holds only what any signed-out
-visitor's session holds; no account, cookie or token from the user's browser is
-read. A page without the grid is an error, not an empty store. Redemption
-storefront badges (`GOG`, `Epic`, `Amazon`, etc.) are inferred locally from the
-claim URL slug with no extra requests.
+the signed-out claims page with `lib/headless-browser --headless --dump-dom`,
+which picks the first executable path from `Model.RENDERER_CANDIDATES`
+(Google Chrome, Chromium, Brave, Brave Origin, Microsoft Edge, Vivaldi or
+Opera) and execs it under `lib/capped-run` and `timeout`, which supplies the
+deadline `curl` gives itself. Firefox and other engines have no `--dump-dom` flag
+and are not candidates. The profile lives inside the state directory and holds
+only what any signed-out visitor's session holds; no account, cookie or token
+from the user's browser is read. A page without the grid is an error, not an
+empty store. Redemption storefront badges (`GOG`, `Epic`, `Amazon`, etc.) are
+inferred locally from the claim URL slug with no extra requests.
 
 ## Trust boundary
 
