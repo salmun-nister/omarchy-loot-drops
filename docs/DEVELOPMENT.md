@@ -73,7 +73,7 @@ Manual checklist:
   pinned footer scrolling.
 - Enable Epic's Android/iOS feeds and confirm platform glyphs with no initial
   notification burst.
-- Enable Amazon Luna and confirm the Chromium-rendered claims grid populates.
+- Enable Amazon Luna and confirm the browser-rendered claims grid populates.
 
 Vertical bars remain untested.
 

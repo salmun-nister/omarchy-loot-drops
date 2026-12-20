@@ -40,6 +40,7 @@ Panel {
   // resolves to its real path, matching how the bar launches them.
   readonly property string cappedRun: pluginFile("lib/capped-run")
   readonly property string seenStatePath: pluginFile("lib/seen-state")
+  readonly property string headlessBrowser: pluginFile("lib/headless-browser")
 
   // Passed to curl (--max-time) and timeout (Amazon) so a hanging fetch exits
   // non-zero and CommandRunner.onFinished marks the store unreachable. Process
@@ -934,14 +935,24 @@ Panel {
 
   function amazonArgs() {
     var deadlineSeconds = Math.ceil(fetchDeadlineMs / 1000)
-    return [
+    // lib/headless-browser picks the first installed Chromium-family browser
+    // from the fixed absolute candidates and execs it with the render flags.
+    var args = [
       "/usr/bin/timeout", "-k", "2", String(deadlineSeconds),
-      "/usr/bin/chromium", "--headless", "--no-first-run", "--disable-logging",
+      root.python, root.headlessBrowser
+    ]
+    for (var i = 0; i < Model.RENDERER_CANDIDATES.length; i++) {
+      args.push(Model.RENDERER_CANDIDATES[i])
+    }
+    args.push(
+      "--",
+      "--headless", "--no-first-run", "--disable-logging",
       "--user-data-dir=" + stateDir + "/browser-profile",
       "--virtual-time-budget=10000",
       "--dump-dom",
       sourceUrl("amazon")
-    ]
+    )
+    return args
   }
 
   function sourceUrl(store) {

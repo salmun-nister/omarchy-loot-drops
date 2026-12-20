@@ -33,7 +33,9 @@ omarchy-shell shell rescanPlugins
 omarchy plugin enable salmun-nister.loot-drops right
 ```
 
-No extra dependencies: `python3`, `curl`, and Chromium are included in Omarchy.
+No extra dependencies: `python3`, `curl`, and a Chromium-based browser (Omarchy
+ships Google Chrome or Chromium) are included in Omarchy. Amazon Luna also works
+with Brave, Brave Origin, Microsoft Edge, Vivaldi or Opera.
 
 ## Removing
 
@@ -44,7 +46,7 @@ omarchy plugin disable salmun-nister.loot-drops
 ```
 
 Removal preserves `~/.local/state/salmun-nister.loot-drops/` (`seen.json` and,
-if Amazon Luna was used, its anonymous Chromium profile) so reinstalling does
+if Amazon Luna was used, its anonymous browser profile) so reinstalling does
 not re-announce games you have already seen. Delete that directory for a clean
 slate. Plain-directory installs are backed up to
 `~/.config/omarchy/plugins/.salmun-nister.loot-drops.bak.<timestamp>` by Omarchy.
@@ -128,7 +130,7 @@ does not flood notifications for missed games.
 | `epicHideAddOns` | `false` | Hide Epic DLC and add-on giveaways. |
 | `epicShowUpcoming` | `false` | Show next week's announced Epic games muted (no dot or notifications). |
 | `gogEnabled` | `true` | Watch GOG. |
-| `amazonEnabled` | `false` | Watch Amazon Luna via headless Chromium (signed out; claiming requires Prime). |
+| `amazonEnabled` | `false` | Watch Amazon Luna via a headless Chromium-based browser (signed out; claiming requires Prime). |
 | `steamNotify` | `true` | Notify on new Steam giveaways. |
 | `epicNotify` | `true` | Notify on new Epic giveaways. |
 | `gogNotify` | `true` | Notify on new GOG giveaways. |
@@ -156,7 +158,7 @@ does not flood notifications for missed games.
 | Epic | `store.epicgames.com` |
 | Epic Mobile (Android/iOS) | `egs-platform-service.store.epicgames.com` |
 | GOG | `sections.gog.com` (links open `www.gog.com`) |
-| Amazon Luna | `luna.amazon.com` (rendered signed out in headless Chromium) |
+| Amazon Luna | `luna.amazon.com` (rendered signed out in a headless Chromium-based browser) |
 
 **Not currently included:** cover art, permanently-free / free-to-play
 catalogues (only limited-time claim-and-keep offers are tracked), upcoming

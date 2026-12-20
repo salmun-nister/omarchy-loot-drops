@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# Behavioural checks for the two helpers this plugin owns.
+# Behavioural checks for the helpers this plugin owns.
 #
-# lib/capped-run and lib/seen-state carry the plugin's process and file
-# boundaries, so what is asserted here is the property, not the code: the cap
-# holds, a planted FIFO or symlink is refused rather than followed, the state
-# directory ends up private, and a failed write never damages the file that was
-# already there.
+# lib/capped-run, lib/seen-state and lib/headless-browser carry the plugin's
+# process and file boundaries, so what is asserted here is the property, not
+# the code: the cap holds, a planted FIFO or symlink is refused rather than
+# followed, the state directory ends up private, a failed write never damages
+# the file that was already there, and the renderer choice takes the first
+# executable absolute candidate or exits 127.
 #
 # These run against a temporary directory. Nothing here touches real user state.
 set -euo pipefail
@@ -14,6 +15,7 @@ cd "$(dirname "$0")/.."
 python_bin="${LOOT_DROPS_PYTHON:-/usr/bin/python3}"
 capped="lib/capped-run"
 store="lib/seen-state"
+renderer="lib/headless-browser"
 failures=0
 
 if [ ! -x "$python_bin" ]; then
@@ -133,16 +135,77 @@ else
 fi
 expect_eq "leaves no temporary file behind" "1" "$(find "$concurrent" -maxdepth 1 -type f | wc -l)"
 
+echo "headless-browser"
+fake="$work/fake-browser"
+cat > "$fake" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$@"
+exit "${FAKE_EXIT:-0}"
+EOF
+chmod +x "$fake"
+plain="$work/not-executable"
+cat > "$plain" <<'EOF'
+#!/bin/sh
+exit 9
+EOF
+chmod -x "$plain"
+ln -s "$fake" "$work/linked-browser"
+
+expected_args="$(printf '%s\n' --headless --dump-dom https://example.test/)"
+expect_eq "runs the first executable candidate" "$expected_args" \
+  "$("$renderer" "$work/missing" "$fake" "$plain" -- --headless --dump-dom https://example.test/)"
+expect_eq "skips a non-executable candidate" "chosen" \
+  "$("$renderer" "$plain" "$fake" -- chosen)"
+expect_eq "skips a directory candidate" "chosen" \
+  "$("$renderer" "$work" "$fake" -- chosen)"
+expect_eq "follows an executable symlink" "chosen" \
+  "$("$renderer" "$work/linked-browser" -- chosen)"
+expect_eq "passes arguments unchanged" "a b" \
+  "$("$renderer" "$fake" -- "a b")"
+
+if "$renderer" "$work/missing" "$plain" -- chosen >/dev/null 2>&1; then
+  bad "exits 127 when no candidate is installed"
+else
+  expect_eq "exits 127 when no candidate is installed" "127" "$?"
+fi
+
+# execv hands the browser the process, so its exit status is the helper's.
+if FAKE_EXIT=7 "$renderer" "$fake" -- chosen >/dev/null 2>&1; then
+  bad "forwards the browser's exit status"
+else
+  expect_eq "forwards the browser's exit status" "7" "$?"
+fi
+
+# PATH is never consulted: a bare name is refused even when an executable of
+# that name sits in a PATH directory.
+mkdir -p "$work/bin"
+cp "$fake" "$work/bin/chromium"
+chmod +x "$work/bin/chromium"
+if PATH="$work/bin:$PATH" "$renderer" chromium -- chosen >/dev/null 2>&1; then
+  bad "refuses a bare candidate even when it is on PATH"
+else
+  expect_eq "refuses a bare candidate even when it is on PATH" "2" "$?"
+fi
+
+expect_fail "refuses missing arguments" "$renderer"
+expect_fail "refuses a missing separator" "$renderer" "$fake" chosen
+expect_fail "refuses no candidates" "$renderer" -- chosen
+expect_fail "refuses no browser arguments" "$renderer" "$fake" --
+
 echo "helpers are present and sound"
 expect_ok "capped-run is executable"  test -x "$capped"
 expect_ok "seen-state is executable"  test -x "$store"
+expect_ok "headless-browser is executable"  test -x "$renderer"
 expect_ok "capped-run parses as python"  "$python_bin" -c "import ast,sys; ast.parse(open(sys.argv[1]).read())" "$capped"
 expect_ok "seen-state parses as python"  "$python_bin" -c "import ast,sys; ast.parse(open(sys.argv[1]).read())" "$store"
+expect_ok "headless-browser parses as python"  "$python_bin" -c "import ast,sys; ast.parse(open(sys.argv[1]).read())" "$renderer"
 # No /tmp, and no shell string: both are load-bearing claims in SECURITY.md.
 expect_ok "capped-run references no shell interpreter" bash -c \
   "! grep -qE '\b(shell=True|os\.system)\b' '$capped'"
 expect_ok "seen-state references no shell interpreter" bash -c \
   "! grep -qE '\b(shell=True|os\.system)\b' '$store'"
+expect_ok "headless-browser references no shell interpreter" bash -c \
+  "! grep -qE '\b(shell=True|os\.system)\b' '$renderer'"
 
 if [ "$failures" -ne 0 ]; then
   echo "FAIL: $failures helper check(s) failed"

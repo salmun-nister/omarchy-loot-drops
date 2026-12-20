@@ -13,7 +13,7 @@ const source = readFileSync(new URL('Model.js', root), 'utf8')
 // "use strict" so an undeclared assignment (which once threw a ReferenceError
 // from the GOG parser) fails here instead of at runtime in the shell.
 const Model = new Function(`"use strict";\n${source}\nreturn {
-  STORES, STORE_LABELS, HOSTS, SEARCH_URLS, MAX_TITLE, MAX_GAMES,
+  STORES, STORE_LABELS, HOSTS, SEARCH_URLS, RENDERER_CANDIDATES, MAX_TITLE, MAX_GAMES,
   MAX_SEEN_BYTES, MAX_SEEN_IDS,
   REDEEM_LABELS, redeemLabel, amazonRedeemFromSlug,
   staleAfterMs, STALE_MULTIPLIER, NOTIFY_BUNDLE_DEFAULT, NOTIFY_BUNDLE_MAX,
@@ -1301,11 +1301,11 @@ test('Steam parser supports bundles and packages alongside apps, and steamClient
   assert.equal(Model.steamClientUrl({ store: 'steam', id: '123/evil' }), '');
 });
 
-test('httpResultAction classifies exit codes, HTTP status codes, and missing Chromium', () => {
-  const missingChromium = Model.httpResultAction('amazon', 127, '');
-  assert.equal(missingChromium.ok, false);
-  assert.equal(missingChromium.retryable, false);
-  assert.match(missingChromium.error, /Chromium/);
+test('httpResultAction classifies exit codes, HTTP status codes, and missing renderer', () => {
+  const missingRenderer = Model.httpResultAction('amazon', 127, '');
+  assert.equal(missingRenderer.ok, false);
+  assert.equal(missingRenderer.retryable, false);
+  assert.match(missingRenderer.error, /Chromium-based browser/);
 
   const netErr = Model.httpResultAction('steam', 7, '');
   assert.equal(netErr.ok, false);
@@ -1335,6 +1335,22 @@ test('httpResultAction classifies exit codes, HTTP status codes, and missing Chr
   const amazonOk = Model.httpResultAction('amazon', 0, '<html>ok</html>');
   assert.equal(amazonOk.ok, true);
   assert.equal(amazonOk.body, '<html>ok</html>');
+});
+
+test('renderer candidates are fixed absolute Chromium-family paths with Chrome first', () => {
+  const list = Model.RENDERER_CANDIDATES;
+  assert.ok(Array.isArray(list) && list.length > 0);
+  assert.equal(new Set(list).size, list.length, 'candidates must not repeat');
+  for (const path of list) {
+    assert.match(path, /^\/usr\/bin\/[a-z0-9-]+$/, `candidate must be an absolute /usr/bin path: ${path}`);
+  }
+  assert.equal(list[0], '/usr/bin/google-chrome-stable');
+  assert.ok(list.includes('/usr/bin/chromium'));
+  assert.ok(list.includes('/usr/bin/brave'));
+  assert.ok(list.includes('/usr/bin/microsoft-edge-stable'));
+  for (const path of list) {
+    assert.ok(!/firefox|zen|ladybird/i.test(path), `Firefox-family browsers cannot --dump-dom: ${path}`);
+  }
 });
 
 test('Epic parser strips /home productSlug, guards empty slugs/titles, tags add-ons, and collects upcoming offers', () => {
